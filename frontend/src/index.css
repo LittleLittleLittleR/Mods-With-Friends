@@ -1,13 +1,69 @@
-body {
-  margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+/* Every colour on the page is set here. Change these to change the theme. */
+:root {
+  --background: #f8f8f6;
+  --foreground: #2b3036;
+  --card: #ffffff;
+  --card-foreground: #2b3036;
+  --primary: #46617a;
+  --primary-foreground: #ffffff;
+  --secondary: #e8eef3;
+  --secondary-foreground: #36546f;
+  --muted: #efefeb;
+  --muted-foreground: #5f666e;
+  --accent: #f1f3f4;
+  --accent-foreground: #2b3036;
+  --destructive: #9b3d33;
+  --border: #e6e6e2;
+  --input: #8b929a;
+  --ring: #6b879f;
+  --radius: 0.625rem;
+
+  /* Modules: a soft fill, a middle tone for edges and a dark tone for text */
+  --module-0-soft: #e6edf4; --module-0-mid: #8fa9c0; --module-0-ink: #36546f;
+  --module-1-soft: #f6ebe3; --module-1-mid: #cfa88c; --module-1-ink: #7d4f31;
+  --module-2-soft: #e4efec; --module-2-mid: #8bb3a9; --module-2-ink: #2f5f55;
+  --module-3-soft: #ebe9f4; --module-3-mid: #a8a1c9; --module-3-ink: #544c7d;
+  --module-4-soft: #f5e8ec; --module-4-mid: #c99dab; --module-4-ink: #7c4355;
+  --module-5-soft: #eaf0e3; --module-5-mid: #a5b98d; --module-5-ink: #4b612f;
+  --module-6-soft: #f5f0df; --module-6-mid: #c7b57c; --module-6-ink: #695720;
+  --module-7-soft: #e3eff2; --module-7-mid: #8ab2bd; --module-7-ink: #2d5d69;
+  --module-8-soft: #f5e8e5; --module-8-mid: #cc9f96; --module-8-ink: #7e443a;
+  --module-9-soft: #efeaf0; --module-9-mid: #b4a0b8; --module-9-ink: #61496a;
 }
 
-code {
-  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-    monospace;
+@theme inline {
+  --font-sans: 'Inter Variable', system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  /* Set by moduleColor() on each element that belongs to a module */
+  --color-module-soft: var(--module-soft);
+  --color-module-mid: var(--module-mid);
+  --color-module-ink: var(--module-ink);
+}
+
+@layer base {
+  * { @apply border-border; }
+  body { @apply bg-background font-sans text-sm text-foreground; }
+  button:not(:disabled) { cursor: pointer; }
 }
