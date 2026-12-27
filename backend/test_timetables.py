@@ -1,4 +1,6 @@
 """Tests for POST /timetables, using made-up modules so no network is needed."""
+import time
+
 import httpx
 import pytest
 from fastapi import HTTPException
@@ -21,8 +23,7 @@ def plan(monkeypatch):
         async def fake_fetch(client, code):
             if code not in modules:
                 raise HTTPException(status_code=404)
-            return {"moduleCode": code, "title": code,
-                    "semesterData": [{"semester": 1, "timetable": modules[code]}]}
+            return main.NusmodsModule(title=code, semesterData=[{"semester": 1, "timetable": modules[code]}])
 
         monkeypatch.setattr(main, "fetch_module", fake_fetch)
         response = TestClient(main.app).post("/timetables", json={"users": list(users), **users, **extra})
@@ -72,7 +73,7 @@ def test_clash_leaves_out_only_the_later_module(plan):
     result = plan(modules, {"A": {"modules": ["M1", "M2", "M3"]}})["A"]
     assert classes(result, "M1") and classes(result, "M3")
     assert classes(result, "M2") == []
-    assert result["notes"] == ["M2 left out: no combination was found that avoids clashes and keeps shared classes together."]
+    assert result["notes"] == ["M2 left out: no combination was found that avoids clashes with your other modules."]
 
 
 def test_classes_in_different_weeks_do_not_clash(plan):
@@ -111,7 +112,7 @@ def test_lunch_length_is_set_in_hours(plan):
 def test_note_says_when_set_lunch_is_why_a_module_is_missing(plan):
     result = plan({"M1": OVER_LUNCH}, {"A": {"modules": ["M1"], "set_lunch": True}})["A"]
     assert classes(result, "M1") == []
-    assert "turn Set Lunch off" in result["notes"][0]
+    assert "with Set Lunch turned off" in result["notes"][0]
 
 
 def test_optional_classes_go_when_their_module_is_left_out(plan):
@@ -150,6 +151,63 @@ def test_friends_who_cannot_share_still_get_timetables(plan):
     assert results["A"]["notes"] == ["M1: could not share every class with B."]
 
 
+def test_module_is_kept_by_separating_friends_whatever_the_order(plan):
+    m1 = [lesson("Tutorial", "1", "Monday", "1500", "1600"), lesson("Tutorial", "2", "Tuesday", "1500", "1600")]
+    modules = {"M1": m1, "M2": m1[:1]}
+    for order in (["M1", "M2"], ["M2", "M1"]):
+        users = {"A": {"modules": order}, "B": {"modules": ["M1"], "days_without_class": [2]}}
+        results = plan(modules, users, shared={"M1": [["A", "B"]]})
+        assert classes(results["A"], "M2") == [("Tutorial", "1", "Monday")]
+        assert classes(results["A"], "M1") == [("Tutorial", "2", "Tuesday")]
+        assert results["A"]["notes"] == ["M1: could not share every class with B."]
+
+
+def test_friends_who_can_share_do_so_when_a_third_cannot(plan):
+    days = ["Monday", "Tuesday", "Wednesday"]
+    module = [lesson("Tutorial", str(n), day, "1500", "1600") for n, day in enumerate(days, start=1)]
+    users = {"A": {"modules": ["M1"], "days_without_class": [3]}, "B": {"modules": ["M1"], "days_without_class": [1, 3]},
+             "C": {"modules": ["M1"], "days_without_class": [1, 2]}}
+    results = plan({"M1": module}, users, shared={"M1": [["A", "B", "C"]]})
+    assert classes(results["A"], "M1") == classes(results["B"], "M1") == [("Tutorial", "2", "Tuesday")]
+    assert classes(results["C"], "M1") == [("Tutorial", "3", "Wednesday")]
+
+
+def test_module_codes_may_be_lowercase(plan):
+    user = {"modules": [" m1 "], "compulsory_classes": {"m1": {"Lecture": "2"}}}
+    assert classes(plan({"M1": MORNING_OR_EVENING}, {"A": user})["A"], "M1") == [("Lecture", "2", "Monday")]
+
+
+def test_unknown_lesson_type_in_a_setting_gets_a_note(plan):
+    user = {"modules": ["M1"], "compulsory_classes": {"M1": {"Tutorials": "2"}}}
+    assert "names an unknown lesson type" in plan({"M1": MORNING_OR_EVENING}, {"A": user})["A"]["notes"][0]
+
+
+def test_large_impossible_request_is_quick(plan):
+    slots = [lesson("Tutorial", str(n), ["Monday", "Tuesday"][n % 2], "0900", "1100") for n in range(100)]
+    names, codes = [f"U{n}" for n in range(10)], [f"M{n}" for n in range(10)]
+    start = time.perf_counter()
+    plan({code: slots for code in codes}, {name: {"modules": codes} for name in names}, shared={c: [names] for c in codes})
+    assert time.perf_counter() - start < 5
+
+
+@pytest.mark.parametrize("body", [
+    {"users": None}, {"users": [{}]}, {"users": ["shared"], "shared": {}},
+    {"users": ["A"], "A": {"modules": ["../../x"]}}, {"users": ["A"], "A": {"setlunch": True}},
+])
+def test_malformed_requests_are_rejected_clearly(body):
+    assert TestClient(main.app).post("/timetables", json=body).status_code == 422
+
+
+@pytest.mark.parametrize("content", [b"null", b"<html>"])
+def test_unreadable_nusmods_reply(monkeypatch, content):
+    async def odd_reply(self, url, **kwargs):
+        return httpx.Response(200, content=content)
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", odd_reply)
+    response = TestClient(main.app).post("/timetables", json={"users": ["A"], "A": {"modules": ["M1"]}})
+    assert response.status_code == 502
+
+
 def test_sharing_is_not_forced_when_not_requested(plan):
     modules = {"M1": MORNING_OR_EVENING, "M2": MORNING_OR_EVENING[:1], "M3": MORNING_OR_EVENING[1:]}
     results = plan(modules, {"A": {"modules": ["M1", "M2"]}, "B": {"modules": ["M1", "M3"]}})
@@ -164,3 +222,32 @@ def test_unreachable_nusmods_is_not_reported_as_a_missing_module(monkeypatch):
     monkeypatch.setattr(httpx.AsyncClient, "get", fail)
     response = TestClient(main.app).post("/timetables", json={"users": ["A"], "A": {"modules": ["M1"]}})
     assert response.status_code == 502
+
+
+def test_lessons_say_which_friends_attend(plan):
+    users = {"A": {"modules": ["M1"]}, "B": {"modules": ["M1"]}, "C": {"modules": ["M1"], "earliest_start": 720}}
+    results = plan({"M1": MORNING_OR_EVENING}, users, shared={"M1": [["A", "B"]]})
+    shared_with = {name: r["timetable"][0]["lessons"][0]["sharedWith"] for name, r in results.items()}
+    assert shared_with == {"A": ["B"], "B": ["A"], "C": []}
+
+
+def test_options_differ_but_keep_modules_and_sharing(monkeypatch):
+    slots = [("Monday", "0800", "0900"), ("Tuesday", "1200", "1300"), ("Wednesday", "1700", "1800")]
+    module = [lesson("Tutorial", str(n), *slot) for n, slot in enumerate(slots, start=1)]
+
+    async def fake_fetch(client, code):
+        return main.NusmodsModule(title=code, semesterData=[{"semester": 1, "timetable": module}])
+
+    monkeypatch.setattr(main, "fetch_module", fake_fetch)
+    body = {"users": ["A", "B"], "A": {"modules": ["M1", "M2"]}, "B": {"modules": ["M1"]}, "shared": {"M1": [["A", "B"]]}}
+    options = TestClient(main.app).post("/timetables/options", json=body).json()
+    assert 2 <= len(options) <= 4
+    assert len({str([classes(user, "M1") for user in option] + [classes(option[0], "M2")]) for option in options}) == len(options)
+    for a, b in options:
+        assert classes(a, "M1") == classes(b, "M1") != classes(a, "M2") != []
+
+
+def test_invalid_numbers_get_a_readable_error():
+    response = TestClient(main.app).post(
+        "/timetables", content='{"users": ["A"], "A": {"earliest_start": NaN}}', headers={"Content-Type": "application/json"})
+    assert response.status_code == 422

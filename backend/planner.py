@@ -1,25 +1,39 @@
 """
 Chooses classes for a group of friends. Pure logic: no web or network code.
 
-How it works: modules are added one at a time, in the order they were requested.
-Each time, a backtracking search looks for a set of classes where nobody has a
-clash. If a new module cannot fit, only that module is left out and a note says why.
+How it works:
+1. Plan each user alone, adding their modules in the order they listed them. A module
+   that cannot fit with that user's earlier ones is left out, and a note says why.
+2. Bring friends together: merge their choices of class wherever everyone still fits.
+3. Do both steps again for optional classes, which must not disturb the rest.
+Every step uses the same backtracking search, which never allows a clash.
 """
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from functools import cached_property
+from typing import Annotated
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 # Maps NUSMods day strings to weekday numbers (Monday = 1)
 DAY_MAP = {day: number for number, day in enumerate(DAYS, start=1)}
 
-# Give up on a search after this many steps, so an impossible request still returns quickly
-MAX_SEARCH_STEPS = 3000
+MAX_WEEKS = 54
+
+# Limits on search steps, so that impossible requests still return quickly
+MAX_SEARCH_STEPS = 3000         # for one search
+MAX_SHARING_STEPS = 8_000       # for all searches that try to bring friends together
+
+# Accepts " cs2100 " and turns it into "CS2100"
+ModuleCode = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^\s*[A-Za-z0-9]+\s*$")]
 
 
 class UserConfig(BaseModel):
-    modules: list[str] = []
+    model_config = ConfigDict(extra="forbid")  # a misspelt setting is an error, not ignored
+
+    modules: list[ModuleCode] = []
     earliest_start: int | None = None        # minutes from midnight, e.g. 10*60 = 600
     latest_end: int | None = None            # minutes from midnight, e.g. 18*60 = 1080
     set_lunch: bool = False                  # "Set Lunch": on keeps lunch free, off lets lessons run through it
@@ -27,13 +41,19 @@ class UserConfig(BaseModel):
     lunch_window: list[int] = [12 * 60, 14 * 60]  # lunch falls within [start_min, end_min]
     days_without_lunch: list[int] = []       # weekday numbers (1=Mon … 5=Fri)
     days_without_class: list[int] = []       # weekday numbers with no classes allowed
-    optional_classes: dict[str, list[str]] = {}        # module -> [lessonTypes]
-    compulsory_classes: dict[str, dict[str, str]] = {} # module -> {lessonType -> classNo}
+    optional_classes: dict[ModuleCode, list[str]] = {} # module -> [lessonTypes]
+    compulsory_classes: dict[ModuleCode, dict[str, str]] = {} # module -> {lessonType -> classNo}
 
     @model_validator(mode="after")
     def check_lunch(self):
         if len(self.lunch_window) != 2 or self.lunch_window[1] - self.lunch_window[0] < self.lunch_hours * 60:
             raise ValueError("lunch_window must be [start, end] and long enough for lunch_hours")
+        return self
+
+    @model_validator(mode="after")
+    def check_module_count(self):
+        if len(self.all_modules()) > 15:
+            raise ValueError("a user can have at most 15 modules")
         return self
 
     def all_modules(self) -> list[str]:
@@ -47,6 +67,24 @@ class ClassOption:
     class_no: str
     sessions: list[dict]
 
+    @cached_property
+    def busy(self) -> int:
+        """Occupied time as a number with one bit per 5 minutes of each week, so clashes are fast to check."""
+        bits = 0
+        for session in self.sessions:
+            start = time_str_to_minutes(session["startTime"]) // 5
+            end = -(-time_str_to_minutes(session["endTime"]) // 5)
+            # NUSMods gives some weeks as a date range instead of a list; count those as every week
+            weeks = session["weeks"] if isinstance(session["weeks"], list) else range(MAX_WEEKS)
+            for week in weeks:
+                first_bit = (week * 7 + DAY_MAP[session["day"]]) * (24 * 60 // 5) + start
+                bits |= ((1 << (end - start)) - 1) << first_bit
+        return bits
+
+    @cached_property
+    def days(self) -> set[int]:
+        return {DAY_MAP[s["day"]] for s in self.sessions}
+
 
 @dataclass(eq=False)
 class Choice:
@@ -57,6 +95,12 @@ class Choice:
     options: list[ClassOption]
 
 
+# A finished plan, before it is split up by user
+Picks = dict[Choice, ClassOption]
+
+# Scores a class for a choice, given the classes its users already have. Lowest is tried first.
+Rank = Callable[[Choice, ClassOption, list[ClassOption]], float]
+
 # Each user's result: module -> lessonType -> chosen class
 Timetable = dict[str, dict[str, ClassOption]]
 
@@ -66,19 +110,6 @@ Timetable = dict[str, dict[str, ClassOption]]
 def time_str_to_minutes(time_str: str) -> int:
     """Convert a HHMM string (e.g. '0830') to minutes from midnight."""
     return int(time_str[:2]) * 60 + int(time_str[2:])
-
-
-def sessions_clash(a: dict, b: dict) -> bool:
-    if a["day"] != b["day"] or a["endTime"] <= b["startTime"] or b["endTime"] <= a["startTime"]:
-        return False
-    # NUSMods gives some weeks as a date range instead of a list; assume those overlap
-    if isinstance(a["weeks"], list) and isinstance(b["weeks"], list):
-        return bool(set(a["weeks"]) & set(b["weeks"]))
-    return True
-
-
-def options_clash(a: ClassOption, b: ClassOption) -> bool:
-    return any(sessions_clash(x, y) for x in a.sessions for y in b.sessions)
 
 
 def has_lunch(sessions: list[dict], day: int, config: UserConfig) -> bool:
@@ -126,196 +157,256 @@ def group_classes(lessons: list[dict]) -> dict[str, list[ClassOption]]:
     return {lesson_type: list(by_number.values()) for lesson_type, by_number in classes.items()}
 
 
-def build_choices(
-    module: str,
-    users: list[str],
-    classes: dict[str, list[ClassOption]],
-    configs: dict[str, UserConfig],
-    optional: bool,
-) -> list[Choice]:
-    """One choice per lesson type, for the users to whom it is optional (or required)."""
-    choices = []
-    for lesson_type, options in classes.items():
-        attending = [
-            u for u in users
-            if (lesson_type in configs[u].optional_classes.get(module, [])) == optional
-        ]
-        if attending:
-            allowed = [o for o in options if all(is_allowed(o, lesson_type, module, configs[u]) for u in attending)]
-            choices.append(Choice(module, lesson_type, attending, allowed))
-    return choices
-
-
-def friend_groups(users: list[str], shared: list[list[str]]) -> list[list[str]]:
-    """Split a module's users into groups that must attend together. Overlapping groups merge."""
-    groups = [[u] for u in users]
-    for wanted in shared:
-        together = [g for g in groups if set(g) & set(wanted)]
-        if len(together) > 1:
-            groups = [g for g in groups if g not in together] + [sum(together, [])]
-    return groups
-
-
 # ---------- search ----------
 
-def solve(
-    choices: list[Choice],
-    configs: dict[str, UserConfig],
-    ignore_lunch: bool = False,
-) -> dict[Choice, ClassOption] | None:
+def independent_parts(choices: Iterable[Choice]) -> list[list[Choice]]:
+    """Split choices into parts with no users in common. These cannot affect each other."""
+    parts: list[tuple[set[str], list[Choice]]] = []
+    for choice in choices:
+        users, part, others = set(choice.users), [choice], []
+        for other_users, other in parts:
+            if users & other_users:
+                users, part = users | other_users, other + part
+            else:
+                others.append((other_users, other))
+        parts = [*others, (users, part)]
+    return [part for _, part in parts]
+
+
+class Search:
     """
     Backtracking search for one class per choice, with no clashes and with lunch kept
-    free for users who set it. Returns None if no such combination is found.
+    free for users who set it.
     """
-    picked: dict[Choice, ClassOption] = {}
-    steps = 0
 
-    def keeps_lunch(choice: Choice, option: ClassOption) -> bool:
-        if ignore_lunch:
-            return True
-        for user in choice.users:
-            sessions = [s for c, o in picked.items() if user in c.users for s in o.sessions] + option.sessions
-            for day in {DAY_MAP[s["day"]] for s in option.sessions}:
-                if not has_lunch(sessions, day, configs[user]):
-                    return False
-        return True
+    def __init__(
+        self,
+        configs: dict[str, UserConfig],
+        rank: Rank,
+        max_steps: int = MAX_SEARCH_STEPS,
+        ignore_lunch: bool = False,
+    ):
+        self.configs = configs
+        self.rank = rank
+        self.steps_left = max_steps
+        self.ignore_lunch = ignore_lunch
 
-    def search(remaining: dict[Choice, list[ClassOption]]) -> bool:
-        nonlocal steps
-        if not remaining:
-            return True
+    def run(self, choices: list[Choice]) -> Picks | None:
+        """Returns None if there is no solution, or none was found within the step limit."""
+        return self._solve({c: c.options for c in choices}, {})
+
+    def _solve(self, remaining: dict[Choice, list[ClassOption]], taken: dict[str, list[ClassOption]]) -> Picks | None:
+        found: Picks = {}
+        for part in independent_parts(remaining):
+            result = self._solve_part({c: remaining[c] for c in part}, taken)
+            if result is None:
+                return None
+            found |= result
+        return found
+
+    def _solve_part(self, part: dict[Choice, list[ClassOption]], taken: dict[str, list[ClassOption]]) -> Picks | None:
         # Decide the choice with the fewest options left first: dead ends show up sooner
-        choice = min(remaining, key=lambda c: len(remaining[c]))
-        # Prefer classes that a friend already has, even if sharing was not requested
-        friends = {
-            o.class_no for c, o in picked.items()
-            if (c.module, c.lesson_type) == (choice.module, choice.lesson_type)
-        }
-        for option in sorted(remaining[choice], key=lambda o: o.class_no not in friends):
-            steps += 1
-            if steps > MAX_SEARCH_STEPS:
-                return False
-            if not keeps_lunch(choice, option):
+        choice = min(part, key=lambda c: len(part[c]))
+        already = [o for u in choice.users for o in taken.get(u, [])]
+        for option in sorted(part[choice], key=lambda o: self.rank(choice, o, already)):
+            self.steps_left -= 1
+            if self.steps_left < 0:
+                return None
+            now_taken = taken | {u: [*taken.get(u, []), option] for u in choice.users}
+            if not self.ignore_lunch and not all(self._keeps_lunch(u, option, now_taken[u]) for u in choice.users):
                 continue
-            # Remove every option that would now clash for somebody
+            # Remove every class that would now clash for somebody
             narrowed = {
-                c: [o for o in options if not options_clash(o, option)] if set(c.users) & set(choice.users) else options
-                for c, options in remaining.items() if c is not choice
+                c: [o for o in options if not o.busy & option.busy] if set(c.users) & set(choice.users) else options
+                for c, options in part.items() if c is not choice
             }
             if all(narrowed.values()):
-                picked[choice] = option
-                if search(narrowed):
-                    return True
-                del picked[choice]
-        return False
+                rest = self._solve(narrowed, now_taken)
+                if rest is not None:
+                    return {choice: option} | rest
+        return None
 
-    return picked if search({c: c.options for c in choices}) else None
+    def _keeps_lunch(self, user: str, new: ClassOption, taken: list[ClassOption]) -> bool:
+        sessions = [s for option in taken for s in option.sessions]
+        return all(has_lunch(sessions, day, self.configs[user]) for day in new.days)
 
 
 # ---------- planning ----------
 
-def plan_timetables(
-    configs: dict[str, UserConfig],
-    lessons_by_module: dict[str, list[dict]],
-    shared: dict[str, list[list[str]]],
-) -> tuple[dict[str, Timetable], dict[str, list[str]], set[tuple[str, str]]]:
-    """
-    Return each user's timetable, notes on anything that could not be met, and the
-    (user, module) pairs where friends who asked to share ended up apart.
-    """
-    conflicts: set[tuple[str, str]] = set()
-    notes: dict[str, list[str]] = {u: [] for u in configs}
-    placed: list[Choice] = []
-    picked: dict[Choice, ClassOption] = {}
-    left_out: set[tuple[str, str]] = set()  # (user, module) pairs that did not fit
+class Planner:
+    """Builds one plan step by step. A step that would break the plan is not taken."""
 
-    def try_add(new: list[Choice]) -> bool:
-        """Add choices to the plan if everything still fits. Earlier picks may move."""
-        nonlocal placed, picked
-        result = solve(placed + new, configs)
-        if result is None:
+    def __init__(
+        self,
+        configs: dict[str, UserConfig],
+        lessons_by_module: dict[str, list[dict]],
+        shared: dict[str, list[list[str]]],
+    ):
+        self.configs = configs
+        self.classes = {module: group_classes(lessons) for module, lessons in lessons_by_module.items()}
+        self.shared = shared
+        self.picks: Picks = {}
+        self.notes: dict[str, list[str]] = {u: [] for u in configs}
+        self.sharing_steps_left = MAX_SHARING_STEPS
+
+    def run(self) -> None:
+        for optional in (False, True):
+            for user, config in self.configs.items():
+                for module in config.all_modules():
+                    self.add_module(user, module, optional)
+            self.bring_friends_together()
+
+    def change(self, new: list[Choice], instead_of: Sequence[Choice] = (), max_steps: int = MAX_SEARCH_STEPS) -> bool:
+        """Add choices, possibly replacing others, if everything still fits. Earlier picks may move."""
+        kept = [c for c in self.picks if c not in instead_of]
+        affected = [c for part in independent_parts(kept + new) if any(c in part for c in new) for c in part]
+        search = Search(self.configs, self.current_classes_first(), max_steps)
+        found = search.run(affected)
+        self.steps_used = max_steps - max(search.steps_left, 0)
+        if found is None:
             return False
-        placed, picked = placed + new, result
+        self.picks = {c: self.picks[c] for c in kept if c not in found} | found
         return True
 
-    module_users: dict[str, list[str]] = {}
-    for user, config in configs.items():
-        for module in config.all_modules():
-            module_users.setdefault(module, []).append(user)
+    def current_classes_first(self) -> Rank:
+        """Try classes that this user or a friend already has first. This also makes the search fast."""
+        current = {(c.module, c.lesson_type, o.class_no) for c, o in self.picks.items()}
+        return lambda choice, option, taken: (choice.module, choice.lesson_type, option.class_no) not in current
 
-    # Required classes go first, so that optional ones can never push them out
-    for optional in (False, True):
-        for module, users in module_users.items():
-            classes = group_classes(lessons_by_module[module])
-            if not classes:
-                if not optional:
-                    for user in users:
-                        notes[user].append(f"{module}: NUSMods lists no classes for this semester.")
+    def add_module(self, user: str, module: str, optional: bool) -> None:
+        """Add a module's required classes all together, or its optional classes one by one."""
+        optional_types = self.configs[user].optional_classes.get(module, [])
+        choices = [
+            self.make_choice(module, lesson_type, [user])
+            for lesson_type in self.classes[module] if (lesson_type in optional_types) == optional
+        ]
+        if not optional:
+            self.check_settings(user, module)
+            if choices and not self.change(choices):
+                self.notes[user].append(f"{module} left out: {self.explain_failure(user, choices)}")
+            return
+        was_left_out = not set(self.classes[module]) <= set(optional_types) and not self.has_module(user, module)
+        for choice in choices if not was_left_out else []:
+            if not self.change([choice]):
+                reason = self.explain_failure(user, [choice])
+                self.notes[user].append(f"{module} {choice.lesson_type} (optional) left out: {reason}")
+
+    def has_module(self, user: str, module: str) -> bool:
+        return any(c.module == module and user in c.users for c in self.picks)
+
+    def check_settings(self, user: str, module: str) -> None:
+        """Add notes about a module without classes, or settings for lesson types it does not have."""
+        types, config = self.classes[module], self.configs[user]
+        if not types:
+            self.notes[user].append(f"{module}: NUSMods lists no classes for this semester.")
+        elif {*config.optional_classes.get(module, []), *config.compulsory_classes.get(module, {})} - set(types):
+            self.notes[user].append(
+                f"{module}: a setting was ignored because it names an unknown lesson type. It has: {', '.join(types)}."
+            )
+
+    def explain_failure(self, user: str, choices: list[Choice]) -> str:
+        blocked = [c.lesson_type for c in choices if not c.options]
+        if blocked:
+            return f"no {' or '.join(blocked)} class fits the day limits, time limits and compulsory classes."
+        own = [self.make_choice(c.module, c.lesson_type, [user]) for c in self.picks if user in c.users]
+        if Search(self.configs, self.current_classes_first(), ignore_lunch=True).run(own + choices) is not None:
+            return "it only fits with Set Lunch turned off."
+        return "no combination was found that avoids clashes with your other modules."
+
+    def make_choice(self, module: str, lesson_type: str, users: list[str]) -> Choice:
+        """Keep the classes that all these users can attend, and only one of any held at the same times."""
+        by_times: dict[int, ClassOption] = {}
+        for option in self.classes[module][lesson_type]:
+            if all(is_allowed(option, lesson_type, module, self.configs[u]) for u in users):
+                by_times.setdefault(option.busy, option)
+        return Choice(module, lesson_type, users, list(by_times.values()))
+
+    def bring_friends_together(self) -> None:
+        """Merge the choices of friends who asked to share a module, as far as everyone still fits."""
+        bundles = []
+        for module, groups in self.shared.items():
+            for lesson_type in self.classes.get(module, {}):
+                choices = [c for c in self.picks if (c.module, c.lesson_type) == (module, lesson_type)]
+                for group in merge_overlapping(groups):
+                    bundles.append([c for c in choices if group & set(c.users)])
+        bundles = [b for b in bundles if len(b) > 1]
+
+        # Often everyone can share everything, which one search can settle
+        if self.merge(bundles):
+            return
+        for bundle in bundles:
+            if self.merge([bundle]):
                 continue
-            still_in = [u for u in users if (u, module) not in left_out]
-            for group in friend_groups(still_in, shared.get(module, [])):
-                choices = build_choices(module, group, classes, configs, optional)
-                # Optional classes are added one by one, required ones all together
-                for batch in [[c] for c in choices] if optional else [choices]:
-                    if not batch or try_add(batch):
-                        continue
-                    # The group cannot attend together, so plan each person separately
-                    for user in group:
-                        alone = [
-                            c for c in build_choices(module, [user], classes, configs, optional)
-                            if c.lesson_type in {b.lesson_type for b in batch}
-                        ]
-                        if alone and (len(group) == 1 or not try_add(alone)):
-                            lunch_is_why = solve(placed + alone, configs, ignore_lunch=True) is not None
-                            notes[user].append(explain_failure(alone, optional, lunch_is_why))
-                            if not optional:
-                                left_out.add((user, module))
+            # Not everyone can attend together, so let each join the first friends they can
+            teams = [bundle[0]]
+            for choice in bundle[1:]:
+                for number, team in enumerate(teams):
+                    if merged := self.merge([[team, choice]]):
+                        teams[number] = merged[0]
+                        break
+                else:
+                    teams.append(choice)
 
-    timetables: dict[str, Timetable] = {u: {} for u in configs}
-    for choice, option in picked.items():
+    def merge(self, bundles: list[list[Choice]]) -> list[Choice] | None:
+        """Replace each bundle with one choice for all its users. Returns None if that does not fit."""
+        merged = [
+            self.make_choice(b[0].module, b[0].lesson_type, list(dict.fromkeys(u for c in b for u in c.users)))
+            for b in bundles
+        ]
+        if not all(c.options for c in merged):
+            return None
+        max_steps = min(MAX_SEARCH_STEPS, self.sharing_steps_left)
+        fits = self.change(merged, instead_of=[c for b in bundles for c in b], max_steps=max_steps)
+        self.sharing_steps_left -= self.steps_used
+        return merged if fits else None
+
+    def options(self, count: int) -> list[Picks]:
+        """The plan, then up to count - 1 different ones that keep the same modules and sharing."""
+        plans = [self.picks]
+        for rank in ALTERNATIVE_RANKS:
+            other = Search(self.configs, rank).run(list(self.picks))
+            if other is not None and all(
+                any(other[c].busy != plan[c].busy for c in other) for plan in plans
+            ):
+                plans.append(other)
+        return plans[:count]
+
+    def friends_apart(self, user: str, module: str, timetables: dict[str, Timetable]) -> list[str]:
+        """Friends who asked to share this module with the user but are not in all the same classes."""
+        mine = timetables[user].get(module, {})
+        friends = {f for group in self.shared.get(module, []) if user in group for f in group} - {user}
+        return [
+            f for f, config in self.configs.items()
+            if f in friends and module in config.all_modules() and (
+                module not in timetables[f]
+                or any(o.class_no != mine[t].class_no for t, o in timetables[f][module].items() if t in mine)
+            )
+        ]
+
+
+# Ways to order classes that lead to noticeably different timetables
+ALTERNATIVE_RANKS = [
+    # Fewer days on campus
+    lambda choice, option, taken: len(option.days - {d for o in taken for d in o.days}),
+    # Later starts
+    lambda choice, option, taken: -min(time_str_to_minutes(s["startTime"]) for s in option.sessions),
+    # Earlier finishes
+    lambda choice, option, taken: max(time_str_to_minutes(s["endTime"]) for s in option.sessions),
+]
+
+
+def merge_overlapping(groups: list[list[str]]) -> list[set[str]]:
+    """If A shares with B, and B with C, then all three attend together."""
+    merged: list[set[str]] = []
+    for group in groups:
+        touching = [m for m in merged if m & set(group)]
+        merged = [m for m in merged if m not in touching] + [set(group).union(*touching)]
+    return merged
+
+
+def split_by_user(picks: Picks, users: Iterable[str]) -> dict[str, Timetable]:
+    timetables: dict[str, Timetable] = {u: {} for u in users}
+    for choice, option in picks.items():
         for user in choice.users:
             timetables[user].setdefault(choice.module, {})[choice.lesson_type] = option
-
-    for user in configs:
-        for module in timetables[user]:
-            apart = friends_apart(user, module, timetables, configs, shared)
-            if apart:
-                conflicts.add((user, module))
-                notes[user].append(f"{module}: could not share every class with {', '.join(apart)}.")
-    return timetables, notes, conflicts
-
-
-def explain_failure(choices: list[Choice], optional: bool, lunch_is_why: bool) -> str:
-    module = choices[0].module
-    label = f"{module} {choices[0].lesson_type} (optional)" if optional else module
-    blocked = [c.lesson_type for c in choices if not c.options]
-    if blocked:
-        return f"{label} left out: no {' or '.join(blocked)} class fits the day limits, time limits and compulsory classes."
-    if lunch_is_why:
-        return (
-            f"{label} left out: Set Lunch is in the way. "
-            "It fits if you, and any friends sharing classes with you, turn Set Lunch off."
-        )
-    return f"{label} left out: no combination was found that avoids clashes and keeps shared classes together."
-
-
-def friends_apart(
-    user: str,
-    module: str,
-    timetables: dict[str, Timetable],
-    configs: dict[str, UserConfig],
-    shared: dict[str, list[list[str]]],
-) -> list[str]:
-    """Friends who asked to share this module with the user but ended up in another class."""
-    mine = timetables[user].get(module, {})
-    apart = []
-    for group in shared.get(module, []):
-        for friend in group if user in group else []:
-            if friend == user or friend in apart or friend not in configs:
-                continue
-            if module not in configs[friend].all_modules():
-                continue
-            theirs = timetables[friend].get(module, {})
-            if not theirs or any(theirs[t].class_no != mine[t].class_no for t in mine.keys() & theirs.keys()):
-                apart.append(friend)
-    return apart
+    return timetables
