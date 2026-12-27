@@ -1,9 +1,128 @@
-import React from 'react';
-import { render, screen } from '@testing-library/react';
-import App from './App';
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
-test('renders learn react link', () => {
-  render(<App />);
-  const linkElement = screen.getByText(/learn react/i);
-  expect(linkElement).toBeInTheDocument();
-});
+import App from './App'
+
+const MODULES = [
+  { moduleCode: 'CS2100', title: 'Computer Organisation', semesters: [1, 2] },
+  { moduleCode: 'CS2030S', title: 'Programming Methodology II', semesters: [2] },
+]
+
+const lesson = (classNo: string, day: string, sharedWith: string[]) => ({
+  classNo, day, sharedWith, startTime: '1000', endTime: '1200', weeks: [1, 2, 3], lessonType: 'Lecture', venue: 'LT19',
+})
+const user = (username: string, lessons: object[], notes: string[] = []) => ({
+  username, notes, nusmods_link: `https://nusmods.com/${username}`,
+  timetable: [{ moduleCode: 'CS2100', title: 'Computer Organisation', lessons }],
+})
+const PLANS = [
+  [user('Friend 1', [lesson('1', 'Monday', ['Friend 2'])]), user('Friend 2', [lesson('1', 'Monday', ['Friend 1'])])],
+  [user('Friend 1', [lesson('2', 'Tuesday', [])], ['CS2100: something to know.']), user('Friend 2', [])],
+]
+
+const planner = vi.fn()
+
+beforeEach(() => {
+  planner.mockResolvedValue(new Response(JSON.stringify(PLANS)))
+  vi.stubGlobal('fetch', (url: string, options: RequestInit) =>
+    url.includes('moduleList') ? Promise.resolve(new Response(JSON.stringify(MODULES))) : planner(url, options))
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  planner.mockReset()
+})
+
+const friendCard = (name: string) => within(screen.getByRole('group', { name }))
+
+async function addModule(name: string, code: string) {
+  await userEvent.click(friendCard(name).getByRole('button', { name: 'Add' }))
+  await userEvent.type(friendCard(name).getByLabelText('Search modules'), code.toLowerCase())
+  await userEvent.click(await friendCard(name).findByRole('button', { name: new RegExp(`^${code}`) }))
+  await userEvent.click(friendCard(name).getByRole('button', { name: 'Done' }))
+}
+
+test('plans for two friends and shows who shares each class', async () => {
+  render(<App />)
+  expect(screen.getByRole('button', { name: 'Find timetables' })).toBeDisabled()
+  await addModule('Friend 1', 'CS2100')
+  await addModule('Friend 2', 'CS2100')
+  await userEvent.click(friendCard('Friend 1').getByRole('switch', { name: 'Set Lunch' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Find timetables' }))
+
+  const grid = within(await screen.findByRole('region', { name: 'Weekly timetable' }))
+  // One block for the class they share, not one each
+  expect(grid.getByRole('listitem')).toHaveTextContent('CS2100 Lecture 1 Monday 10:00 to 12:00')
+  expect(grid.getByRole('listitem')).toHaveTextContent('Friend 1, Friend 2')
+  expect(JSON.parse(planner.mock.calls[0][1].body)).toEqual({
+    semester: 1,
+    users: ['Friend 1', 'Friend 2'],
+    'Friend 1': { modules: ['CS2100'], set_lunch: true, lunch_hours: 1 },
+    'Friend 2': { modules: ['CS2100'], set_lunch: false, lunch_hours: 1 },
+    shared: { CS2100: [['Friend 1', 'Friend 2']] },
+  })
+})
+
+test('compares options and shows one friend at a time', async () => {
+  render(<App />)
+  await addModule('Friend 1', 'CS2100')
+  await userEvent.click(screen.getByRole('button', { name: 'Find timetables' }))
+  await userEvent.click(await screen.findByRole('button', { name: /^Option 2/ }))
+  expect(screen.getByRole('region', { name: 'Weekly timetable' })).toHaveTextContent('Tuesday')
+  expect(screen.getByText(/something to know/)).toBeVisible()
+  await userEvent.click(screen.getByRole('radio', { name: 'Friend 2' }))
+  expect(screen.queryByText(/something to know/)).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Open in NUSMods' })).toHaveAttribute('href', 'https://nusmods.com/Friend 2')
+})
+
+test('a module that friends turn off is not shared', async () => {
+  render(<App />)
+  await addModule('Friend 1', 'CS2100')
+  await addModule('Friend 2', 'CS2100')
+  await userEvent.click(screen.getByRole('button', { name: 'CS2100 Friend 1, Friend 2' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Find timetables' }))
+  expect(JSON.parse(planner.mock.calls[0][1].body).shared).toEqual({})
+})
+
+test('only finds modules of the chosen semester', async () => {
+  render(<App />)
+  await userEvent.click(friendCard('Friend 1').getByRole('button', { name: 'Add' }))
+  await userEvent.type(screen.getByLabelText('Search modules'), 'cs2030s')
+  expect(await screen.findByText('No match in semester 1')).toBeVisible()
+  await userEvent.click(screen.getByRole('radio', { name: 'Sem 2' }))
+  expect(screen.getByRole('button', { name: /^CS2030S/ })).toBeVisible()
+})
+
+test('shows why planning failed and says when results are outdated', async () => {
+  render(<App />)
+  await addModule('Friend 1', 'CS2100')
+  await userEvent.click(screen.getByRole('button', { name: 'Find timetables' }))
+  await screen.findByRole('region', { name: 'Weekly timetable' })
+  await userEvent.type(friendCard('Friend 1').getByLabelText('Name'), 'x')
+  expect(screen.getByText(/You made changes/)).toBeVisible()
+
+  planner.mockResolvedValue(new Response(JSON.stringify({ detail: 'Could not reach NUSMods.' }), { status: 502 }))
+  await userEvent.click(screen.getByRole('button', { name: 'Find timetables' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach NUSMods.')
+})
+
+test('asks for different names', async () => {
+  render(<App />)
+  await addModule('Friend 1', 'CS2100')
+  const name = friendCard('Friend 2').getByLabelText('Name')
+  await userEvent.clear(name)
+  expect(screen.getByText('Give every friend a name')).toBeVisible()
+  await userEvent.type(name, 'Friend 1')
+  expect(screen.getByText('Give each friend a different name')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Find timetables' })).toBeDisabled()
+})
+
+test('keeps the keyboard focus while adding modules', async () => {
+  render(<App />)
+  await userEvent.click(friendCard('Friend 1').getByRole('button', { name: 'Add' }))
+  await userEvent.type(screen.getByLabelText('Search modules'), 'cs 2100') // the space is ignored
+  await userEvent.click(await screen.findByRole('button', { name: /^CS2100/ }))
+  expect(screen.getByLabelText('Search modules')).toHaveFocus()
+  await userEvent.keyboard('{Escape}')
+  expect(friendCard('Friend 1').getByRole('button', { name: 'Add' })).toHaveFocus()
+})

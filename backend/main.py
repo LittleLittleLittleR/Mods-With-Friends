@@ -1,5 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import asyncio
 import httpx
@@ -9,6 +10,14 @@ from typing import Any, Literal
 from planner import DAY_MAP, ModuleCode, Planner, Timetable, UserConfig, split_by_user
 
 app = FastAPI()
+
+# Browsers only let the web page call this backend if the page's address is listed here
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["POST"],
+    allow_headers=["Content-Type"],
+)
 
 
 @app.exception_handler(RequestValidationError)

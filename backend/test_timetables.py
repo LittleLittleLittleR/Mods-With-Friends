@@ -251,3 +251,12 @@ def test_invalid_numbers_get_a_readable_error():
     response = TestClient(main.app).post(
         "/timetables", content='{"users": ["A"], "A": {"earliest_start": NaN}}', headers={"Content-Type": "application/json"})
     assert response.status_code == 422
+
+
+def test_only_the_web_page_may_call_from_a_browser():
+    def allowed(origin):
+        headers = {"Origin": origin, "Access-Control-Request-Method": "POST",
+                   "Access-Control-Request-Headers": "content-type"}
+        return TestClient(main.app).options("/timetables/options", headers=headers).status_code == 200
+    assert allowed("http://localhost:5173")
+    assert not allowed("http://example.com")
