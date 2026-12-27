@@ -1,3 +1,6 @@
 # Secrets and local settings, anywhere in the repo
 .env
 .env.*
+
+# Files made by the Vercel command line tool
+.vercel

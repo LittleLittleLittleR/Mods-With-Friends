@@ -6,7 +6,7 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
-  // The backend only accepts requests from this address, so don't fall back to another port
-  server: { port: 5173, strictPort: true },
+  // On Vercel, the page and the backend share one address. This does the same on your computer.
+  server: { proxy: { '/api': 'http://localhost:8000' } },
   test: { environment: 'jsdom', globals: true, setupFiles: './src/setupTests.ts' },
 })

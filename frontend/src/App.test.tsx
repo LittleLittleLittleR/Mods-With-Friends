@@ -54,6 +54,7 @@ test('plans for two friends and shows who shares each class', async () => {
   // One block for the class they share, not one each
   expect(grid.getByRole('listitem')).toHaveTextContent('CS2100 Lecture 1 Monday 10:00 to 12:00')
   expect(grid.getByRole('listitem')).toHaveTextContent('Friend 1, Friend 2')
+  expect(planner.mock.calls[0][0]).toBe('/api/timetables/options')
   expect(JSON.parse(planner.mock.calls[0][1].body)).toEqual({
     semester: 1,
     users: ['Friend 1', 'Friend 2'],

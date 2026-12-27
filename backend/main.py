@@ -1,6 +1,5 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import asyncio
 import httpx
@@ -10,14 +9,6 @@ from typing import Any, Literal
 from planner import DAY_MAP, ModuleCode, Planner, Timetable, UserConfig, split_by_user
 
 app = FastAPI()
-
-# Browsers only let the web page call this backend if the page's address is listed here
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_methods=["POST"],
-    allow_headers=["Content-Type"],
-)
 
 
 @app.exception_handler(RequestValidationError)
@@ -177,19 +168,20 @@ def nusmods_link(lessons_by_module: dict[str, list[dict]], raw: dict[str, list[d
 
 
 # ---------- endpoints ----------
+# They all start with /api, because vercel.json sends only those addresses to this backend
 
-@app.get("/")
+@app.get("/api")
 def read_root():
     return {"message": "Hello from Mods With Friends backend!"}
 
 
-@app.post("/timetables")
+@app.post("/api/timetables")
 async def get_timetables(request: TimetableRequest) -> list[UserTimetable]:
     """One timetable for each user."""
     return (await plan(request, count=1))[0]
 
 
-@app.post("/timetables/options")
+@app.post("/api/timetables/options")
 async def get_timetable_options(request: TimetableRequest) -> list[list[UserTimetable]]:
     """Up to 4 plans to compare. Each plan has one timetable for each user."""
     return await plan(request, count=4)

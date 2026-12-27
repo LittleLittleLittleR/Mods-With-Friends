@@ -1,7 +1,5 @@
 /** Talks to our backend, which plans timetables, and to NUSMods, for the list of modules. */
 
-const BACKEND = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
-
 // Update this once a year, together with ACADEMIC_YEAR in backend/main.py
 const MODULE_LIST = 'https://api.nusmods.com/v2/2026-2027/moduleList.json'
 
@@ -43,7 +41,7 @@ export interface ModuleInfo {
   semesters: number[]
 }
 
-/** The body for POST /timetables/options. `together` lists the modules that friends want to share. */
+/** The body for POST /api/timetables/options. `together` lists the modules that friends want to share. */
 export function buildRequest(semester: number, friends: Friend[], together: string[]) {
   const names = (code: string) => friends.filter((f) => f.modules.includes(code)).map((f) => f.name.trim())
   return {
@@ -59,7 +57,7 @@ export function buildRequest(semester: number, friends: Friend[], together: stri
 export async function findPlans(request: ReturnType<typeof buildRequest>): Promise<Plan[]> {
   let response: Response
   try {
-    response = await fetch(`${BACKEND}/timetables/options`, {
+    response = await fetch('/api/timetables/options', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
