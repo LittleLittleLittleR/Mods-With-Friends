@@ -1,4 +1,4 @@
-"""Tests for POST /timetables, using made-up modules so no network is needed."""
+"""Tests for POST /api/timetables, using made-up modules so no network is needed."""
 import time
 
 import httpx
@@ -26,7 +26,7 @@ def plan(monkeypatch):
             return main.NusmodsModule(title=code, semesterData=[{"semester": 1, "timetable": modules[code]}])
 
         monkeypatch.setattr(main, "fetch_module", fake_fetch)
-        response = TestClient(main.app).post("/timetables", json={"users": list(users), **users, **extra})
+        response = TestClient(main.app).post("/api/timetables", json={"users": list(users), **users, **extra})
         assert response.status_code == 200, response.text
         return {user["username"]: user for user in response.json()}
     return run
@@ -125,7 +125,7 @@ def test_optional_classes_go_when_their_module_is_left_out(plan):
     {"lunch_hours": 0}, {"lunch_hours": 1.5}, {"lunch_hours": 3}, {"lunch_window": [720]}, {"lunch_window": [840, 720]},
 ])
 def test_impossible_lunch_settings_are_rejected(lunch):
-    response = TestClient(main.app).post("/timetables", json={"users": ["A"], "A": {"set_lunch": True, **lunch}})
+    response = TestClient(main.app).post("/api/timetables", json={"users": ["A"], "A": {"set_lunch": True, **lunch}})
     assert response.status_code == 422
 
 
@@ -195,7 +195,7 @@ def test_large_impossible_request_is_quick(plan):
     {"users": ["A"], "A": {"modules": ["../../x"]}}, {"users": ["A"], "A": {"setlunch": True}},
 ])
 def test_malformed_requests_are_rejected_clearly(body):
-    assert TestClient(main.app).post("/timetables", json=body).status_code == 422
+    assert TestClient(main.app).post("/api/timetables", json=body).status_code == 422
 
 
 @pytest.mark.parametrize("content", [b"null", b"<html>"])
@@ -204,7 +204,7 @@ def test_unreadable_nusmods_reply(monkeypatch, content):
         return httpx.Response(200, content=content)
 
     monkeypatch.setattr(httpx.AsyncClient, "get", odd_reply)
-    response = TestClient(main.app).post("/timetables", json={"users": ["A"], "A": {"modules": ["M1"]}})
+    response = TestClient(main.app).post("/api/timetables", json={"users": ["A"], "A": {"modules": ["M1"]}})
     assert response.status_code == 502
 
 
@@ -220,7 +220,7 @@ def test_unreachable_nusmods_is_not_reported_as_a_missing_module(monkeypatch):
         raise httpx.ConnectError("offline")
 
     monkeypatch.setattr(httpx.AsyncClient, "get", fail)
-    response = TestClient(main.app).post("/timetables", json={"users": ["A"], "A": {"modules": ["M1"]}})
+    response = TestClient(main.app).post("/api/timetables", json={"users": ["A"], "A": {"modules": ["M1"]}})
     assert response.status_code == 502
 
 
@@ -240,7 +240,7 @@ def test_options_differ_but_keep_modules_and_sharing(monkeypatch):
 
     monkeypatch.setattr(main, "fetch_module", fake_fetch)
     body = {"users": ["A", "B"], "A": {"modules": ["M1", "M2"]}, "B": {"modules": ["M1"]}, "shared": {"M1": [["A", "B"]]}}
-    options = TestClient(main.app).post("/timetables/options", json=body).json()
+    options = TestClient(main.app).post("/api/timetables/options", json=body).json()
     assert 2 <= len(options) <= 4
     assert len({str([classes(user, "M1") for user in option] + [classes(option[0], "M2")]) for option in options}) == len(options)
     for a, b in options:
@@ -249,14 +249,5 @@ def test_options_differ_but_keep_modules_and_sharing(monkeypatch):
 
 def test_invalid_numbers_get_a_readable_error():
     response = TestClient(main.app).post(
-        "/timetables", content='{"users": ["A"], "A": {"earliest_start": NaN}}', headers={"Content-Type": "application/json"})
+        "/api/timetables", content='{"users": ["A"], "A": {"earliest_start": NaN}}', headers={"Content-Type": "application/json"})
     assert response.status_code == 422
-
-
-def test_only_the_web_page_may_call_from_a_browser():
-    def allowed(origin):
-        headers = {"Origin": origin, "Access-Control-Request-Method": "POST",
-                   "Access-Control-Request-Headers": "content-type"}
-        return TestClient(main.app).options("/timetables/options", headers=headers).status_code == 200
-    assert allowed("http://localhost:5173")
-    assert not allowed("http://example.com")

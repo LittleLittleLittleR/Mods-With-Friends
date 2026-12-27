@@ -27,4 +27,8 @@ npm run build                   # check types and build into dist/
 
 - Built with React, TypeScript, Vite, Tailwind CSS and shadcn/ui components (`src/components/ui`).
 - Every colour is set in `src/index.css`.
-- Set `VITE_API_URL` if the backend is not at `http://localhost:8000`, and add the page's address to `allow_origins` in `backend/main.py`.
+- `npm run dev` sends requests under `/api` to the backend at `http://localhost:8000`.
+
+## Deployment
+
+`vercel.json` deploys both parts as one Vercel project: addresses under `/api` go to the backend, and all others to the web page. Merging into `main` deploys the new version. In Vercel, the project uses the framework preset "Services" and the top folder of the repo as its root directory. It needs no environment variables.
