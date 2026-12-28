@@ -127,3 +127,14 @@ test('keeps the keyboard focus while adding modules', async () => {
   await userEvent.keyboard('{Escape}')
   expect(friendCard('Friend 1').getByRole('button', { name: 'Add' })).toHaveFocus()
 })
+
+test('switches the theme and remembers it', async () => {
+  document.documentElement.classList.add('dark')
+  render(<App />)
+  await userEvent.click(screen.getByRole('button', { name: 'Switch to light theme' }))
+  expect(document.documentElement).not.toHaveClass('dark')
+  expect(localStorage.getItem('theme')).toBe('light')
+  await userEvent.click(screen.getByRole('button', { name: 'Switch to dark theme' }))
+  expect(document.documentElement).toHaveClass('dark')
+  expect(localStorage.getItem('theme')).toBe('dark')
+})

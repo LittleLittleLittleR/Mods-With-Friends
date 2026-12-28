@@ -1,8 +1,9 @@
 @import 'tailwindcss';
 @import '@fontsource-variable/inter';
 
-/* Every colour on the page is set here. Change these to change the theme. */
+/* Every colour on the page is set here: first the light theme, then the dark one. */
 :root {
+  color-scheme: light;
   --background: #f8f8f6;
   --foreground: #2b3036;
   --card: #ffffff;
@@ -32,6 +33,37 @@
   --module-7-soft: #e3eff2; --module-7-mid: #8ab2bd; --module-7-ink: #2d5d69;
   --module-8-soft: #f5e8e5; --module-8-mid: #cc9f96; --module-8-ink: #7e443a;
   --module-9-soft: #efeaf0; --module-9-mid: #b4a0b8; --module-9-ink: #61496a;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #15181b;
+  --foreground: #e3e6e8;
+  --card: #1e2226;
+  --card-foreground: #e3e6e8;
+  --primary: #93b1ca;
+  --primary-foreground: #17212a;
+  --secondary: #2a3641;
+  --secondary-foreground: #b9cede;
+  --muted: #131619;
+  --muted-foreground: #a3abb3;
+  --accent: #2b3138;
+  --accent-foreground: #e3e6e8;
+  --destructive: #e39a90;
+  --border: #333a41;
+  --input: #77818b;
+  --ring: #7d9db8;
+
+  --module-0-soft: #223241; --module-0-mid: #5a7e9f; --module-0-ink: #afd2f3;
+  --module-1-soft: #3f2b20; --module-1-mid: #997056; --module-1-ink: #eec4aa;
+  --module-2-soft: #1b3630; --module-2-mid: #4d877b; --module-2-ink: #a4dbce;
+  --module-3-soft: #2b2c47; --module-3-mid: #7375a8; --module-3-ink: #c4c5fb;
+  --module-4-soft: #3f292f; --module-4-mid: #9b6a78; --module-4-ink: #f0becc;
+  --module-5-soft: #2b3421; --module-5-mid: #6f8258; --module-5-ink: #c2d6ac;
+  --module-6-soft: #37301b; --module-6-mid: #89794d; --module-6-ink: #dccda1;
+  --module-7-soft: #1a353c; --module-7-mid: #4a8493; --module-7-ink: #a1d8e7;
+  --module-8-soft: #472521; --module-8-mid: #ac665c; --module-8-ink: #fbb3a7;
+  --module-9-soft: #3b283d; --module-9-mid: #946b9a; --module-9-ink: #e6bbea;
 }
 
 @theme inline {

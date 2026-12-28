@@ -1,11 +1,17 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Plan NUS timetables so that friends can attend classes together" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Mods With Friends</title>
+    <script>
+      // The page is dark unless the visitor chose light. This runs before anything is drawn, so nothing flashes.
+      try {
+        if (localStorage.getItem('theme') === 'light') document.documentElement.classList.remove('dark')
+      } catch {} // the browser blocks storage
+    </script>
   </head>
   <body>
     <div id="root"></div>

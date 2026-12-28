@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 import { FriendCard } from '@/components/FriendCard'
 import { OptionCard } from '@/components/OptionCard'
+import { ThemeToggle } from '@/components/ThemeToggle'
 import { TimetableGrid } from '@/components/TimetableGrid'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -75,17 +76,20 @@ export default function App() {
   return (
     <>
       <header className="border-b bg-card">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
-          <h1 className="text-xl font-bold">Mods With Friends</h1>
-          <ToggleGroup
-            type="single"
-            aria-label="Semester"
-            value={String(semester)}
-            onValueChange={(value: string) => value && setSemester(Number(value))}
-          >
-            <ToggleGroupItem value="1">Sem 1</ToggleGroupItem>
-            <ToggleGroupItem value="2">Sem 2</ToggleGroupItem>
-          </ToggleGroup>
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-6">
+          <h1 className="text-base font-bold sm:text-xl">Mods With Friends</h1>
+          <div className="-mr-2 flex items-center gap-2 sm:mr-0">
+            <ToggleGroup
+              type="single"
+              aria-label="Semester"
+              value={String(semester)}
+              onValueChange={(value: string) => value && setSemester(Number(value))}
+            >
+              <ToggleGroupItem value="1" className="px-2.5 sm:px-3.5">Sem 1</ToggleGroupItem>
+              <ToggleGroupItem value="2" className="px-2.5 sm:px-3.5">Sem 2</ToggleGroupItem>
+            </ToggleGroup>
+            <ThemeToggle />
+          </div>
         </div>
       </header>
 

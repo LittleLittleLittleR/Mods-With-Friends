@@ -26,7 +26,7 @@ npm run build                   # check types and build into dist/
 ```
 
 - Built with React, TypeScript, Vite, Tailwind CSS and shadcn/ui components (`src/components/ui`).
-- Every colour is set in `src/index.css`.
+- Every colour is set in `src/index.css`, for the light and the dark theme. The page is dark until the visitor switches.
 - `npm run dev` sends requests under `/api` to the backend at `http://localhost:8000`.
 
 ## Deployment
