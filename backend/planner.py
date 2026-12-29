@@ -6,10 +6,12 @@ How it works:
    that cannot fit with that user's earlier ones is left out, and a note says why.
 2. Bring friends together: merge their choices of class wherever everyone still fits.
 3. Do both steps again for optional classes, which must not disturb the rest.
+4. Move to classes on the days and at the hours that users prefer, wherever that costs
+   nobody a module or a friend.
 Every step uses the same backtracking search, which never allows a clash.
 """
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Annotated
 
@@ -25,6 +27,7 @@ MAX_WEEKS = 54
 # Limits on search steps, so that impossible requests still return quickly
 MAX_SEARCH_STEPS = 3000         # for one search
 MAX_SHARING_STEPS = 8_000       # for all searches that try to bring friends together
+MAX_PREFERENCE_STEPS = 8_000    # for all searches that try to meet preferences
 
 # Accepts " cs2100 " and turns it into "CS2100"
 ModuleCode = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^\s*[A-Za-z0-9]+\s*$")]
@@ -36,6 +39,7 @@ class UserConfig(BaseModel):
     modules: list[ModuleCode] = []
     earliest_start: int | None = None        # minutes from midnight, e.g. 10*60 = 600
     latest_end: int | None = None            # minutes from midnight, e.g. 18*60 = 1080
+    strict_limits: bool = True               # False makes earliest_start, latest_end and days_without_class preferences
     set_lunch: bool = False                  # "Set Lunch": on keeps lunch free, off lets lessons run through it
     lunch_hours: int = Field(default=1, ge=1)     # length of lunch, in blocks of 1 hour
     lunch_window: list[int] = [12 * 60, 14 * 60]  # lunch falls within [start_min, end_min]
@@ -133,19 +137,22 @@ def has_lunch(sessions: list[dict], day: int, config: UserConfig) -> bool:
 
 # ---------- building the choices ----------
 
+def outside_limits(option: ClassOption, config: UserConfig) -> list[dict]:
+    """The sessions that fall outside a user's class days and hours."""
+    return [
+        s for s in option.sessions
+        if DAY_MAP[s["day"]] in config.days_without_class
+        or (config.earliest_start is not None and time_str_to_minutes(s["startTime"]) < config.earliest_start)
+        or (config.latest_end is not None and time_str_to_minutes(s["endTime"]) > config.latest_end)
+    ]
+
+
 def is_allowed(option: ClassOption, lesson_type: str, module: str, config: UserConfig) -> bool:
-    """Check one class against a user's limits. Every session has to satisfy them."""
+    """Check one class against a user's compulsory classes and strict limits."""
     pinned = config.compulsory_classes.get(module, {}).get(lesson_type)
     if pinned is not None and option.class_no != pinned:
         return False
-    for session in option.sessions:
-        if DAY_MAP[session["day"]] in config.days_without_class:
-            return False
-        if config.earliest_start is not None and time_str_to_minutes(session["startTime"]) < config.earliest_start:
-            return False
-        if config.latest_end is not None and time_str_to_minutes(session["endTime"]) > config.latest_end:
-            return False
-    return True
+    return not (config.strict_limits and outside_limits(option, config))
 
 
 def group_classes(lessons: list[dict]) -> dict[str, list[ClassOption]]:
@@ -247,7 +254,7 @@ class Planner:
         self.shared = shared
         self.picks: Picks = {}
         self.notes: dict[str, list[str]] = {u: [] for u in configs}
-        self.sharing_steps_left = MAX_SHARING_STEPS
+        self.steps_left = 0     # for the searches in improve()
 
     def run(self) -> None:
         for optional in (False, True):
@@ -255,6 +262,7 @@ class Planner:
                 for module in config.all_modules():
                     self.add_module(user, module, optional)
             self.bring_friends_together()
+        self.meet_preferences()
 
     def change(self, new: list[Choice], instead_of: Sequence[Choice] = (), max_steps: int = MAX_SEARCH_STEPS) -> bool:
         """Add choices, possibly replacing others, if everything still fits. Earlier picks may move."""
@@ -262,11 +270,15 @@ class Planner:
         affected = [c for part in independent_parts(kept + new) if any(c in part for c in new) for c in part]
         search = Search(self.configs, self.current_classes_first(), max_steps)
         found = search.run(affected)
-        self.steps_used = max_steps - max(search.steps_left, 0)
+        self.steps_left -= max_steps - max(search.steps_left, 0)
         if found is None:
             return False
         self.picks = {c: self.picks[c] for c in kept if c not in found} | found
         return True
+
+    def improve(self, new: list[Choice], instead_of: Sequence[Choice]) -> bool:
+        """Like change(), but gives up once self.steps_left runs out."""
+        return self.change(new, instead_of, min(MAX_SEARCH_STEPS, self.steps_left))
 
     def current_classes_first(self) -> Rank:
         """Try classes that this user or a friend already has first. This also makes the search fast."""
@@ -307,11 +319,14 @@ class Planner:
     def explain_failure(self, user: str, choices: list[Choice]) -> str:
         blocked = [c.lesson_type for c in choices if not c.options]
         if blocked:
-            return f"no {' or '.join(blocked)} class fits the day limits, time limits and compulsory classes."
+            return f"no {' or '.join(blocked)} class fits your limits."
         own = [self.make_choice(c.module, c.lesson_type, [user]) for c in self.picks if user in c.users]
         if Search(self.configs, self.current_classes_first(), ignore_lunch=True).run(own + choices) is not None:
             return "it only fits with Set Lunch turned off."
-        return "no combination was found that avoids clashes with your other modules."
+        config = self.configs[user]
+        limited = config.strict_limits and (config.days_without_class or config.earliest_start or config.latest_end)
+        where = " within your limits" if limited else ""
+        return f"no combination was found that avoids clashes with your other modules{where}."
 
     def make_choice(self, module: str, lesson_type: str, users: list[str]) -> Choice:
         """Keep the classes that all these users can attend, and only one of any held at the same times."""
@@ -323,6 +338,7 @@ class Planner:
 
     def bring_friends_together(self) -> None:
         """Merge the choices of friends who asked to share a module, as far as everyone still fits."""
+        self.steps_left = MAX_SHARING_STEPS
         bundles = []
         for module, groups in self.shared.items():
             for lesson_type in self.classes.get(module, {}):
@@ -355,10 +371,67 @@ class Planner:
         ]
         if not all(c.options for c in merged):
             return None
-        max_steps = min(MAX_SEARCH_STEPS, self.sharing_steps_left)
-        fits = self.change(merged, instead_of=[c for b in bundles for c in b], max_steps=max_steps)
-        self.sharing_steps_left -= self.steps_used
-        return merged if fits else None
+        return merged if self.improve(merged, instead_of=[c for b in bundles for c in b]) else None
+
+    def missed(self, choice: Choice, option: ClassOption) -> int:
+        """How many sessions fall outside the preferences of the users who attend them."""
+        return sum(len(outside_limits(option, self.configs[u])) for u in choice.users)
+
+    def meet_preferences(self) -> None:
+        """Narrow each choice to the classes that miss the fewest preferences, as far as everyone still fits."""
+        self.steps_left = MAX_PREFERENCE_STEPS
+        narrowed: dict[Choice, list[Choice]] = {}   # each choice's narrower versions, best first
+        for choice in self.picks:
+            levels = sorted({self.missed(choice, o) for o in choice.options})
+            if len(levels) > 1:
+                narrowed[choice] = [
+                    replace(choice, options=[o for o in choice.options if self.missed(choice, o) <= level])
+                    for level in levels[:-1]
+                ]
+        before, missed, apart = self.picks, self.total_missed(), self.all_apart()
+        # Often every choice can have its best classes, which one search can settle
+        if not self.improve([versions[0] for versions in narrowed.values()], list(narrowed)):
+            for choice, versions in narrowed.items():
+                any(self.improve([version], [choice]) for version in versions)
+        # Rarely, moving classes one by one does more harm than good
+        if self.total_missed() > missed or not self.all_apart() <= apart:
+            self.picks = before
+
+    def total_missed(self) -> int:
+        return sum(self.missed(choice, option) for choice, option in self.picks.items())
+
+    def all_apart(self) -> set[tuple[str, str, str]]:
+        """Every (user, module, friend) where the friends asked to share but do not."""
+        timetables = split_by_user(self.picks, self.configs)
+        return {(u, m, f) for u in self.configs for m in timetables[u] for f in self.friends_apart(u, m, timetables)}
+
+    def preference_notes(self, user: str, timetable: Timetable) -> list[str]:
+        """Say which of the user's classes miss a preference, and why."""
+        config = self.configs[user]
+        own = [(module, kind, option) for module, kinds in timetable.items() for kind, option in kinds.items()]
+        notes = []
+        for module, lesson_type, option in own:
+            if not (outside := outside_limits(option, config)):
+                continue
+            # Plan this user alone, with a better class here and no worse class elsewhere
+            alone = []
+            for m, t, current in own:
+                choice, most = self.make_choice(m, t, [user]), len(outside_limits(current, config))
+                if current is option:
+                    most -= 1
+                alone.append(replace(choice, options=[o for o in choice.options if len(outside_limits(o, config)) <= most]))
+            if not all(c.options for c in alone):
+                reason = "no other class suits you better"
+            elif Search(self.configs, self.current_classes_first()).run(alone) is not None:
+                shares = any(user in c.users and len(c.users) > 1 for c in self.picks)
+                reason = "this keeps you with friends" if shares else "no better mix was found"
+            else:
+                reason = f"the better ones clash with your other classes{' or lunch' if config.set_lunch else ''}"
+            times = " and ".join(dict.fromkeys(
+                f"{s['day']} {s['startTime'][:2]}:{s['startTime'][2:]} to {s['endTime'][:2]}:{s['endTime'][2:]}" for s in outside
+            ))
+            notes.append(f"{module} {lesson_type} is on {times}: {reason}.")
+        return notes
 
     def options(self, count: int) -> list[Picks]:
         """The plan, then up to count - 1 different ones that keep the same modules and sharing."""

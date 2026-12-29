@@ -9,12 +9,16 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { buildRequest, findPlans, type Friend, type Plan } from '@/lib/api'
-import { assignColors, getBlocks, getCommonModules, getInitials, getRange, moduleColor } from '@/lib/timetable'
+import { assignColors, DAYS, getBlocks, getCommonModules, getInitials, getRange, getReasons, getStats, moduleColor } from '@/lib/timetable'
 import { cn } from '@/lib/utils'
 
 const MAX_FRIENDS = 10 // the backend's limit
 
-const newFriend = (id: number): Friend => ({ id, name: `Friend ${id}`, modules: [], setLunch: false, lunchHours: 1 })
+const newFriend = (id: number): Friend => ({
+  id, name: `Friend ${id}`, modules: [],
+  setLunch: false, lunchHours: 1,
+  daysOff: [], earliestStart: null, latestEnd: null, strict: false,
+})
 
 /** What stops us from planning, or null */
 function findProblem(friends: Friend[]): string | null {
@@ -22,6 +26,8 @@ function findProblem(friends: Friend[]): string | null {
   if (names.includes('')) return 'Give every friend a name'
   if (new Set(names).size < names.length) return 'Give each friend a different name'
   if (friends.every((f) => f.modules.length === 0)) return 'Add some modules first'
+  const noDays = friends.find((f) => f.daysOff.length === DAYS.length)
+  if (noDays) return `Choose a class day for ${noDays.name.trim()}`
   return null
 }
 
@@ -48,6 +54,8 @@ export default function App() {
   const names = plan?.map((user) => user.username) ?? []
   const person = viewer === null ? null : plan?.[viewer]
   const options = plans.map((p) => getBlocks(p, person?.username ?? null))
+  const stats = options.map((blocks) => getStats(blocks, person?.username ?? null))
+  const reasons = getReasons(stats)
   const range = getRange(options.flat())
   const initials = getInitials(friends.map((f) => f.name))
   const colors = assignColors([
@@ -158,6 +166,8 @@ export default function App() {
                   key={i}
                   name={`Option ${i + 1}`}
                   blocks={blocks}
+                  stats={stats[i]}
+                  reason={reasons[i]}
                   range={range}
                   colors={colors}
                   selected={i === selected}

@@ -21,6 +21,10 @@ const PLANS = [
   [user('Friend 1', [lesson('2', 'Tuesday', [])], ['CS2100: something to know.']), user('Friend 2', [])],
 ]
 
+const NO_LIMITS = {
+  set_lunch: false, lunch_hours: 1, days_without_class: [], earliest_start: null, latest_end: null, strict_limits: false,
+}
+
 const planner = vi.fn()
 
 beforeEach(() => {
@@ -58,8 +62,8 @@ test('plans for two friends and shows who shares each class', async () => {
   expect(JSON.parse(planner.mock.calls[0][1].body)).toEqual({
     semester: 1,
     users: ['Friend 1', 'Friend 2'],
-    'Friend 1': { modules: ['CS2100'], set_lunch: true, lunch_hours: 1 },
-    'Friend 2': { modules: ['CS2100'], set_lunch: false, lunch_hours: 1 },
+    'Friend 1': { ...NO_LIMITS, modules: ['CS2100'], set_lunch: true },
+    'Friend 2': { ...NO_LIMITS, modules: ['CS2100'] },
     shared: { CS2100: [['Friend 1', 'Friend 2']] },
   })
 })
@@ -137,4 +141,33 @@ test('switches the theme and remembers it', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Switch to dark theme' }))
   expect(document.documentElement).toHaveClass('dark')
   expect(localStorage.getItem('theme')).toBe('dark')
+})
+
+test('sends the class days and hours a friend chooses, as a preference or a rule', async () => {
+  render(<App />)
+  await addModule('Friend 1', 'CS2100')
+  const card = friendCard('Friend 1')
+  expect(card.queryByRole('radio', { name: 'Must' })).not.toBeInTheDocument()
+  await userEvent.click(card.getByRole('button', { name: 'Friday' }))
+  await userEvent.selectOptions(card.getByLabelText('Start from'), 'From 14:00')
+  await userEvent.selectOptions(card.getByLabelText('End by'), 'Until 18:00')
+  // An end before the start cannot be chosen
+  expect(within(card.getByLabelText('End by')).queryByRole('option', { name: 'Until 14:00' })).not.toBeInTheDocument()
+  await userEvent.click(card.getByRole('radio', { name: 'Must' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Find timetables' }))
+  const body = JSON.parse(planner.mock.calls[0][1].body)
+  expect(body['Friend 1']).toMatchObject({
+    days_without_class: [5], earliest_start: 840, latest_end: 1080, strict_limits: true,
+  })
+  expect(body['Friend 2']).toMatchObject(NO_LIMITS)
+})
+
+test('asks for at least one class day', async () => {
+  render(<App />)
+  await addModule('Friend 1', 'CS2100')
+  for (const day of within(friendCard('Friend 2').getByRole('group', { name: 'Class days' })).getAllByRole('button')) {
+    await userEvent.click(day)
+  }
+  expect(screen.getByText('Choose a class day for Friend 2')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Find timetables' })).toBeDisabled()
 })

@@ -1,6 +1,7 @@
 import { Plus, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 
+import { ClassTimes } from '@/components/ClassTimes'
 import { ModuleSearch } from '@/components/ModuleSearch'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -20,7 +21,7 @@ interface Props {
   onRemove?: () => void
 }
 
-/** One friend's name, lunch setting and modules */
+/** One friend's name, class times, lunch setting and modules */
 export function FriendCard({ friend, initial, semester, colors, onChange, onRemove }: Props) {
   const [searching, setSearching] = useState(false)
   const addButton = useRef<HTMLButtonElement>(null)
@@ -65,6 +66,8 @@ export function FriendCard({ friend, initial, semester, colors, onChange, onRemo
           </Button>
         )}
       </div>
+
+      <ClassTimes friend={friend} onChange={onChange} />
 
       <div className="flex flex-wrap gap-2">
         {friend.modules.map((code) => (

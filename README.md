@@ -2,6 +2,8 @@
 
 Plans NUS timetables so that friends can attend classes together.
 
+Each friend can choose class days and hours. By default these are preferences: the planner follows them when that costs no module and no class with friends, and says why when it cannot. Set to "Must", they are always kept, even if a module is left out.
+
 ## Backend
 
 ```
