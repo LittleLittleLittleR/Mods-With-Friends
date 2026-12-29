@@ -236,7 +236,7 @@ def describe_timetable(
     semester: int,
 ) -> UserTimetable:
     """Turn one user's part of a plan into the reply format."""
-    notes = list(planner.notes[user])
+    notes = planner.notes[user] + planner.preference_notes(user, timetables[user])
     modules = []
     for module in planner.configs[user].all_modules():
         lessons = []

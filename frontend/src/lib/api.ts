@@ -33,6 +33,13 @@ export interface Friend {
   modules: string[]
   setLunch: boolean
   lunchHours: number
+  /** Days without classes, where Monday is 1 and Sunday is 7 */
+  daysOff: number[]
+  /** Hours to start and finish by, for example 9 for 9:00. Null means any time. */
+  earliestStart: number | null
+  latestEnd: number | null
+  /** Whether the days and hours above are a rule, or only a preference */
+  strict: boolean
 }
 
 export interface ModuleInfo {
@@ -41,12 +48,18 @@ export interface ModuleInfo {
   semesters: number[]
 }
 
+const toMinutes = (hour: number | null) => (hour === null ? null : hour * 60)
+
 /** The body for POST /api/timetables/options. `together` lists the modules that friends want to share. */
 export function buildRequest(semester: number, friends: Friend[], together: string[]) {
   const names = (code: string) => friends.filter((f) => f.modules.includes(code)).map((f) => f.name.trim())
   return {
     ...Object.fromEntries(
-      friends.map((f) => [f.name.trim(), { modules: f.modules, set_lunch: f.setLunch, lunch_hours: f.lunchHours }]),
+      friends.map((f) => [f.name.trim(), {
+        modules: f.modules, set_lunch: f.setLunch, lunch_hours: f.lunchHours,
+        days_without_class: f.daysOff, strict_limits: f.strict,
+        earliest_start: toMinutes(f.earliestStart), latest_end: toMinutes(f.latestEnd),
+      }]),
     ),
     semester,
     users: friends.map((f) => f.name.trim()),

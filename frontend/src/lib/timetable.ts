@@ -68,6 +68,55 @@ function placeSideBySide(blocks: Block[]): Block[] {
   return sorted
 }
 
+const average = (numbers: number[]) => numbers.reduce((sum, n) => sum + n, 0) / numbers.length
+
+/** An average week for one friend, or per person when `viewer` is null. Null when there are no classes. */
+export function getStats(blocks: Block[], viewer: string | null) {
+  /** Start and end of each day that a person has classes */
+  const days = new Map<string, { person: string; start: number; end: number }>()
+  for (const { who, dayIndex, start, end } of blocks) {
+    for (const person of viewer === null ? who : [viewer]) {
+      const key = `${dayIndex} ${person}`
+      const day = days.get(key) ?? { person, start, end }
+      days.set(key, { person, start: Math.min(day.start, start), end: Math.max(day.end, end) })
+    }
+  }
+  if (days.size === 0) return null
+  const all = [...days.values()]
+  const people = new Set(all.map((day) => day.person)).size
+  const toQuarter = (hour: number) => Math.round(hour * 4) / 4
+  return {
+    people,
+    days: Math.round((all.length / people) * 10) / 10,
+    start: toQuarter(average(all.map((day) => day.start))),
+    end: toQuarter(average(all.map((day) => day.end))),
+  }
+}
+export type Stats = NonNullable<ReturnType<typeof getStats>>
+
+/** What an option can be good at. A lower score is better. */
+const GOALS = [
+  { best: 'Fewest days', better: 'Fewer days', score: (s: Stats) => s.days },
+  { best: 'Latest starts', better: 'Later starts', score: (s: Stats) => -s.start },
+  { best: 'Earliest finishes', better: 'Earlier finishes', score: (s: Stats) => s.end },
+]
+
+/** Why each option is worth a look. It compares the numbers that the page shows, so what it says is always visible. */
+export function getReasons(options: (Stats | null)[]): (string | null)[] {
+  // Only goals on which the options differ
+  const goals = GOALS.map((goal) => ({ ...goal, scores: options.flatMap((s) => (s ? goal.score(s) : [])) }))
+    .filter(({ scores }) => new Set(scores).size > 1)
+  const first = options[0]
+  return options.map((stats, i) => {
+    if (!stats || !first || goals.length === 0) return null
+    const best = goals.filter(({ score, scores }) => score(stats) === Math.min(...scores)).map((goal) => goal.best)
+    if (best.length > 0) return [best[0], ...best.slice(1).map((text) => text.toLowerCase())].join(', ')
+    if (i === 0) return 'First match'
+    const better = goals.find(({ score }) => score(stats) < score(first))
+    return better ? `${better.better} than option 1` : 'Another way to fit'
+  })
+}
+
 /** The days and hours the grid must show: at least Monday to Friday, 8:00 to 18:00. */
 export function getRange(blocks: Block[]) {
   return {

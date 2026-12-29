@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
 import type { Plan } from './api'
-import { assignColors, getBlocks, getInitials, getRange } from './timetable'
+import { assignColors, getBlocks, getInitials, getRange, getReasons, getStats } from './timetable'
 
 const plan = (...times: [string, string, string][]): Plan => [{
   username: 'Ana', nusmods_link: null, notes: [],
@@ -39,4 +39,21 @@ test('modules get different colours until all 10 are used, then repeat evenly', 
 
 test('friends with the same first letter get a number', () => {
   expect(getInitials(['Ana', 'Ben', 'adam', ''])).toEqual(['A1', 'B', 'A2', '?'])
+})
+
+test('says what each option is best at, from the numbers shown', () => {
+  const stats = (days: number, start: number, end: number) => ({ people: 1, days, start, end })
+  expect(getReasons([stats(5, 9, 17), stats(4, 9, 18), stats(5, 11, 18), stats(5, 10, 18)]))
+    .toEqual(['Earliest finishes', 'Fewest days', 'Latest starts', 'Later starts than option 1'])
+  expect(getReasons([stats(5, 10, 17), stats(4, 9, 16), stats(4, 11, 16), stats(5, 9, 18)]))
+    .toEqual(['First match', 'Fewest days, earliest finishes', 'Fewest days, latest starts, earliest finishes', 'Another way to fit'])
+  expect(getReasons([stats(4, 9, 17), null, stats(4, 9, 17)])).toEqual([null, null, null])
+})
+
+test('averages the days of everyone who attends', () => {
+  const blocks = getBlocks(plan(['Monday', '0900', '1100'], ['Monday', '1400', '1600'], ['Friday', '1200', '1300']), null)
+  blocks[2].who.push('Ben') // Ben only comes on Friday
+  expect(getStats(blocks, 'Ana')).toEqual({ people: 1, days: 2, start: 10.5, end: 14.5 })
+  expect(getStats(blocks, null)).toEqual({ people: 2, days: 1.5, start: 11, end: 14 })
+  expect(getStats([], null)).toBeNull()
 })

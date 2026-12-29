@@ -1,9 +1,12 @@
 import { cn } from '@/lib/utils'
-import { formatHour, getPosition, moduleColor, type Block, type Range } from '@/lib/timetable'
+import { formatHour, getPosition, moduleColor, type Block, type Range, type Stats } from '@/lib/timetable'
 
 interface Props {
   name: string
   blocks: Block[]
+  stats: Stats | null
+  /** Why this option is worth a look */
+  reason: string | null
   range: Range
   colors: Map<string, number>
   selected: boolean
@@ -11,8 +14,7 @@ interface Props {
 }
 
 /** A small picture of one timetable option. Clicking it shows the option in full. */
-export function OptionCard({ name, blocks, range, colors, selected, onSelect }: Props) {
-  const days = new Set(blocks.map((b) => b.day)).size
+export function OptionCard({ name, blocks, stats, reason, range, colors, selected, onSelect }: Props) {
   return (
     <button
       type="button"
@@ -39,13 +41,12 @@ export function OptionCard({ name, blocks, range, colors, selected, onSelect }: 
           />
         ))}
       </span>
+      {reason && <span className="font-medium text-secondary-foreground">{reason}</span>}
       <span className="flex flex-wrap gap-x-3.5 text-muted-foreground">
-        {blocks.length === 0 ? 'No classes' : (
+        {stats === null ? 'No classes' : (
           <>
-            <span><b className="text-foreground">{days}</b> {days === 1 ? 'day' : 'days'}</span>
-            <span>
-              {formatHour(Math.min(...blocks.map((b) => b.start)))} to {formatHour(Math.max(...blocks.map((b) => b.end)))}
-            </span>
+            <span><b className="text-foreground">{stats.days}</b> {stats.days === 1 ? 'day' : 'days'}{stats.people > 1 && ' each'}</span>
+            <span title="Average start and finish of a day">about {formatHour(stats.start)} to {formatHour(stats.end)}</span>
           </>
         )}
       </span>

@@ -67,6 +67,59 @@ def test_class_is_rejected_if_any_session_breaks_a_limit(plan):
     assert "no Lecture class fits" in result["notes"][0]
 
 
+def wishes(*modules, **limits):
+    return {"modules": list(modules), "strict_limits": False, **limits}
+
+
+def test_preferences_are_met_when_possible(plan):
+    user = wishes("M1", earliest_start=600)
+    result = plan({"M1": MORNING_OR_EVENING}, {"A": user})["A"]
+    assert classes(result, "M1") == [("Lecture", "2", "Monday")]
+    assert result["notes"] == []
+
+
+def test_a_preference_never_costs_a_module(plan):
+    result = plan({"M1": TWICE_WEEKLY}, {"A": wishes("M1", days_without_class=[4])})["A"]
+    assert len(classes(result, "M1")) == 2
+    assert result["notes"] == ["M1 Lecture is on Thursday 10:00 to 12:00: no other class suits you better."]
+
+
+def test_a_preference_never_splits_friends(plan):
+    modules = {"M1": MORNING_OR_EVENING, "M2": MORNING_OR_EVENING[1:]}
+    users = {"A": wishes("M1", earliest_start=600), "B": {"modules": ["M1", "M2"]}}
+    results = plan(modules, users, shared={"M1": [["A", "B"]]})
+    assert classes(results["A"], "M1") == classes(results["B"], "M1") == [("Lecture", "1", "Monday")]
+    assert results["A"]["notes"] == ["M1 Lecture is on Monday 08:00 to 10:00: this keeps you with friends."]
+    # As a rule it does
+    strict = {**users, "A": {**users["A"], "strict_limits": True}}
+    assert classes(plan(modules, strict, shared={"M1": [["A", "B"]]})["A"], "M1") == [("Lecture", "2", "Monday")]
+
+
+def test_note_says_when_a_clash_costs_a_preference(plan):
+    modules = {"M1": MORNING_OR_EVENING, "M2": MORNING_OR_EVENING[1:]}
+    result = plan(modules, {"A": wishes("M1", "M2", earliest_start=600)})["A"]
+    assert result["notes"] == [
+        "M1 Lecture is on Monday 08:00 to 10:00: the better ones clash with your other classes."]
+
+
+def test_note_says_when_lunch_may_cost_a_preference(plan):
+    lectures = [lesson("Lecture", "1", "Monday", "0800", "1000"), lesson("Lecture", "2", "Monday", "1200", "1400")]
+    result = plan({"M1": lectures}, {"A": wishes("M1", earliest_start=600, set_lunch=True)})["A"]
+    assert result["notes"] == [
+        "M1 Lecture is on Monday 08:00 to 10:00: the better ones clash with your other classes or lunch."]
+
+
+def test_preferences_never_miss_more_than_ignoring_them(plan):
+    modules = {
+        "M0": [lesson("Lecture", "1", "Monday", "1600", "1800"), lesson("Lecture", "2", "Wednesday", "1000", "1200")],
+        "M1": [lesson("Lecture", "1", "Wednesday", "1000", "1200"), lesson("Lecture", "2", "Monday", "1400", "1600"),
+               lesson("Lecture", "2", "Wednesday", "0800", "1000")],
+    }
+    result = plan(modules, {"A": wishes("M0", "M1", earliest_start=600, days_without_class=[1])})["A"]
+    assert classes(result, "M0") == [("Lecture", "1", "Monday")]
+    assert classes(result, "M1") == [("Lecture", "1", "Wednesday")]
+
+
 def test_clash_leaves_out_only_the_later_module(plan):
     monday = [lesson("Lecture", "1", "Monday", "1400", "1600")]
     modules = {"M1": monday, "M2": monday, "M3": [lesson("Lecture", "1", "Friday", "1400", "1600")]}
