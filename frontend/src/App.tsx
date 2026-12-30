@@ -1,5 +1,5 @@
 import { ExternalLink, LoaderCircle, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { FriendCard } from '@/components/FriendCard'
 import { OptionCard } from '@/components/OptionCard'
@@ -9,16 +9,9 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { buildRequest, findPlans, type Friend, type Plan } from '@/lib/api'
+import { isUntouched, loadEntries, MAX_FRIENDS, newEntries, newFriend, saveEntries, type Entries } from '@/lib/entries'
 import { assignColors, DAYS, getBlocks, getCommonModules, getInitials, getRange, getReasons, getStats, moduleColor } from '@/lib/timetable'
 import { cn } from '@/lib/utils'
-
-const MAX_FRIENDS = 10 // the backend's limit
-
-const newFriend = (id: number): Friend => ({
-  id, name: `Friend ${id}`, modules: [],
-  setLunch: false, lunchHours: 1,
-  daysOff: [], earliestStart: null, latestEnd: null, strict: false,
-})
 
 /** What stops us from planning, or null */
 function findProblem(friends: Friend[]): string | null {
@@ -32,10 +25,21 @@ function findProblem(friends: Friend[]): string | null {
 }
 
 export default function App() {
-  const [semester, setSemester] = useState(1)
-  const [friends, setFriends] = useState([newFriend(1), newFriend(2)])
-  /** Modules that friends chose not to take together */
-  const [apart, setApart] = useState<string[]>([])
+  const [start, setStart] = useState(() => ({ round: 0, entries: loadEntries() }))
+
+  function clear() {
+    if (!window.confirm('Clear all friends and their modules?')) return
+    setStart({ round: start.round + 1, entries: newEntries() })
+  }
+
+  // A new key makes React build the page afresh, so nothing of the old entries or timetables stays behind
+  return <Planner key={start.round} start={start.entries} onClear={clear} />
+}
+
+function Planner({ start, onClear }: { start: Entries; onClear: () => void }) {
+  const [semester, setSemester] = useState(start.semester)
+  const [friends, setFriends] = useState(start.friends)
+  const [apart, setApart] = useState(start.apart)
   /** The plans, and the request they answer */
   const [result, setResult] = useState<{ plans: Plan[]; request: string } | null>(null)
   const [selected, setSelected] = useState(0)
@@ -43,6 +47,9 @@ export default function App() {
   const [viewer, setViewer] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const entries = { semester, friends, apart }
+  useEffect(() => saveEntries({ semester, friends, apart }), [semester, friends, apart])
 
   const common = getCommonModules(friends)
   const request = buildRequest(semester, friends, common.map((m) => m.code).filter((code) => !apart.includes(code)))
@@ -147,6 +154,7 @@ export default function App() {
           })}
           <div className="ml-auto flex items-center gap-3">
             <span className="text-muted-foreground">{problem ?? (outdated && 'You made changes. Search again.')}</span>
+            {!isUntouched(entries) && <Button variant="ghost" size="lg" onClick={onClear}>Clear all</Button>}
             <Button size="lg" disabled={loading || problem !== null} onClick={search}>
               {loading && <LoaderCircle className="animate-spin" />}
               Find timetables

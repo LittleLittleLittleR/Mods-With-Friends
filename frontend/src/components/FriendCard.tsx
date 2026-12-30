@@ -7,9 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import type { Friend } from '@/lib/api'
+import { MAX_MODULES, MAX_NAME_LENGTH } from '@/lib/entries'
 import { moduleColor } from '@/lib/timetable'
-
-const MAX_MODULES = 15 // the backend's limit
 
 interface Props {
   friend: Friend
@@ -37,7 +36,7 @@ export function FriendCard({ friend, initial, semester, colors, onChange, onRemo
         <input
           aria-label="Name"
           placeholder="Name"
-          maxLength={30}
+          maxLength={MAX_NAME_LENGTH}
           value={friend.name}
           onChange={(event) => onChange({ name: event.target.value })}
           className="h-9 min-w-0 flex-1 rounded-md border border-transparent px-2 text-base font-semibold outline-none hover:border-border focus-visible:ring-[3px] focus-visible:ring-ring"

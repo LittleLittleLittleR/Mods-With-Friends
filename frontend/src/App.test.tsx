@@ -34,6 +34,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  localStorage.clear()
   planner.mockReset()
 })
 
@@ -170,4 +172,69 @@ test('asks for at least one class day', async () => {
   }
   expect(screen.getByText('Choose a class day for Friend 2')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Find timetables' })).toBeDisabled()
+})
+
+test('keeps what was entered after a refresh', async () => {
+  const page = render(<App />)
+  await userEvent.click(screen.getByRole('radio', { name: 'Sem 2' }))
+  await addModule('Friend 1', 'CS2100')
+  await addModule('Friend 2', 'CS2100')
+  await userEvent.click(screen.getByRole('button', { name: 'CS2100 Friend 1, Friend 2' }))
+  const card = friendCard('Friend 1')
+  await userEvent.click(card.getByRole('switch', { name: 'Set Lunch' }))
+  await userEvent.click(card.getByRole('button', { name: /^Lunch lasts 1 h/ }))
+  await userEvent.click(card.getByRole('button', { name: 'Friday' }))
+  await userEvent.selectOptions(card.getByLabelText('Start from'), 'From 14:00')
+  await userEvent.selectOptions(card.getByLabelText('End by'), 'Until 18:00')
+  await userEvent.click(card.getByRole('radio', { name: 'Must' }))
+  await userEvent.clear(card.getByLabelText('Name'))
+  await userEvent.type(screen.getAllByLabelText('Name')[0], 'Ann')
+  await userEvent.click(screen.getByRole('button', { name: 'Add friend' }))
+
+  page.unmount()
+  render(<App />)
+  await userEvent.click(screen.getByRole('button', { name: 'Find timetables' }))
+  expect(JSON.parse(planner.mock.calls[0][1].body)).toEqual({
+    semester: 2,
+    users: ['Ann', 'Friend 2', 'Friend 3'],
+    Ann: {
+      modules: ['CS2100'], set_lunch: true, lunch_hours: 2,
+      days_without_class: [5], earliest_start: 840, latest_end: 1080, strict_limits: true,
+    },
+    'Friend 2': { ...NO_LIMITS, modules: ['CS2100'] },
+    'Friend 3': { ...NO_LIMITS, modules: [] },
+    shared: {},
+  })
+})
+
+test('clears everything, but only after asking', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  const page = render(<App />)
+  expect(screen.queryByRole('button', { name: 'Clear all' })).not.toBeInTheDocument()
+  await addModule('Friend 1', 'CS2100')
+  await userEvent.click(screen.getByRole('button', { name: 'Find timetables' }))
+  await screen.findByRole('region', { name: 'Weekly timetable' })
+  await userEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+  expect(friendCard('Friend 1').getByText('CS2100')).toBeVisible()
+
+  confirm.mockReturnValue(true)
+  await userEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+  expect(screen.queryByText('CS2100')).not.toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'Weekly timetable' })).not.toBeInTheDocument()
+  expect(localStorage.getItem('entries')).toBeNull()
+  page.unmount()
+  render(<App />)
+  expect(screen.queryByText('CS2100')).not.toBeInTheDocument()
+})
+
+test('still works when the browser blocks storage', async () => {
+  vi.stubGlobal('localStorage', {
+    getItem: () => { throw new Error('blocked') },
+    setItem: () => { throw new Error('blocked') },
+    removeItem: () => { throw new Error('blocked') },
+    clear: () => {},
+  })
+  render(<App />)
+  await addModule('Friend 1', 'CS2100')
+  expect(friendCard('Friend 1').getByText('CS2100')).toBeVisible()
 })
