@@ -16,12 +16,14 @@ interface Props {
   semester: number
   colors: Map<string, number>
   onChange: (changes: Partial<Friend>) => void
+  /** Changes the semester for everyone */
+  onSemesterChange: (semester: number) => void
   /** Missing when this is the only friend */
   onRemove?: () => void
 }
 
 /** One friend's name, class times, lunch setting and modules */
-export function FriendCard({ friend, initial, semester, colors, onChange, onRemove }: Props) {
+export function FriendCard({ friend, initial, semester, colors, onChange, onSemesterChange, onRemove }: Props) {
   const [searching, setSearching] = useState(false)
   const addButton = useRef<HTMLButtonElement>(null)
   const label = friend.name.trim() || 'this friend'
@@ -68,37 +70,51 @@ export function FriendCard({ friend, initial, semester, colors, onChange, onRemo
 
       <ClassTimes friend={friend} onChange={onChange} />
 
-      <div className="flex flex-wrap gap-2">
-        {friend.modules.map((code) => (
-          <span
-            key={code}
-            style={moduleColor(colors.get(code))}
-            className="inline-flex h-8 items-center rounded-md bg-module-soft pl-2.5 font-semibold text-module-ink"
-          >
-            {code}
-            <button
-              type="button"
-              aria-label={`Remove ${code} for ${label}`}
-              onClick={() => onChange({ modules: friend.modules.filter((m) => m !== code) })}
-              className="grid size-8 place-items-center rounded-md outline-none hover:opacity-60 focus-visible:ring-[3px] focus-visible:ring-ring"
-            >
-              <X className="size-3.5" />
-            </button>
-          </span>
-        ))}
-        {!full && (
-          <Button
-            ref={addButton}
-            variant="outline"
-            size="sm"
-            aria-expanded={searching}
-            className="border-dashed border-input text-primary"
-            onClick={() => setSearching(!searching)}
-          >
-            {searching ? 'Done' : <><Plus /> Add</>}
-          </Button>
-        )}
-      </div>
+      {friend.modules.length > 0 && (
+        <ul aria-label="Modules" className="flex flex-col gap-1.5">
+          {friend.modules.map((code) => {
+            const skips = friend.skipLectures.includes(code)
+            const others = friend.skipLectures.filter((m) => m !== code)
+            return (
+              <li
+                key={code}
+                style={moduleColor(colors.get(code))}
+                className="flex h-9 items-center rounded-md bg-module-soft pl-2.5 text-module-ink"
+              >
+                <span className="flex-1 truncate font-semibold">{code}</span>
+                <label className="flex items-center gap-2" title="Off: lectures stay in the timetable, marked Not going, and never limit it">
+                  Lectures
+                  <Switch
+                    aria-label={`${label} goes to ${code} lectures`}
+                    checked={!skips}
+                    onCheckedChange={(goes) => onChange({ skipLectures: goes ? others : [...others, code] })}
+                  />
+                </label>
+                <button
+                  type="button"
+                  aria-label={`Remove ${code} for ${label}`}
+                  onClick={() => onChange({ modules: friend.modules.filter((m) => m !== code), skipLectures: others })}
+                  className="ml-1 grid size-8 place-items-center rounded-md outline-none hover:opacity-60 focus-visible:ring-[3px] focus-visible:ring-ring"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {!full && (
+        <Button
+          ref={addButton}
+          variant="outline"
+          size="sm"
+          aria-expanded={searching}
+          className="self-start border-dashed border-input text-primary"
+          onClick={() => setSearching(!searching)}
+        >
+          {searching ? 'Done' : <><Plus /> Add</>}
+        </Button>
+      )}
 
       {searching && !full && (
         <ModuleSearch
@@ -108,6 +124,7 @@ export function FriendCard({ friend, initial, semester, colors, onChange, onRemo
             onChange({ modules: [...friend.modules, code] })
             if (friend.modules.length + 1 >= MAX_MODULES) setSearching(false)
           }}
+          onSemesterChange={onSemesterChange}
           onClose={() => {
             setSearching(false)
             addButton.current?.focus()

@@ -67,6 +67,63 @@ def test_class_is_rejected_if_any_session_breaks_a_limit(plan):
     assert "no Lecture class fits" in result["notes"][0]
 
 
+LECTURE_AND_TUTORIAL = [
+    lesson("Lecture", "1", "Monday", "1000", "1200"),
+    lesson("Tutorial", "1", "Tuesday", "1000", "1100"), lesson("Tutorial", "2", "Thursday", "1000", "1100"),
+]
+
+
+def going(result, module):
+    """Like classes(), but only the ones this user attends."""
+    lessons = next(m["lessons"] for m in result["timetable"] if m["moduleCode"] == module)
+    return sorted((l["lessonType"], l["classNo"], l["day"]) for l in lessons if l["attending"])
+
+
+def lecture(result, module):
+    return next(l for m in result["timetable"] if m["moduleCode"] == module for l in m["lessons"] if l["lessonType"] == "Lecture")
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_skipped_lectures_are_shown_but_do_not_limit_the_plan(plan, strict):
+    # The lecture of M1 is on a day off, and the one of M2 clashes with the only tutorial that suits
+    modules = {"M1": LECTURE_AND_TUTORIAL, "M2": [
+        lesson("Packaged Lecture", "1", "Thursday", "1000", "1100"), lesson("Laboratory", "1", "Friday", "1000", "1200")]}
+    user = {"modules": ["M1", "M2"], "days_without_class": [1, 2, 3], "strict_limits": strict}
+    result = plan(modules, {"A": {**user, "skip_lectures": ["m1", "M2"]}})["A"]
+    assert going(result, "M1") == [("Tutorial", "2", "Thursday")]
+    assert going(result, "M2") == [("Laboratory", "1", "Friday")]
+    assert classes(result, "M1") == [("Lecture", "1", "Monday"), ("Tutorial", "2", "Thursday")]
+    assert ("Packaged Lecture", "1", "Thursday") in classes(result, "M2")
+    assert result["notes"] == []
+    assert result["nusmods_link"].endswith("M1=LEC:(0);TUT:(2)&M2=LAB:(1);PLEC:(0)")
+
+
+def test_lectures_say_which_friends_go(plan):
+    users = {"A": {"modules": ["M1"], "skip_lectures": ["M1"]}, "B": {"modules": ["M1"]}, "C": {"modules": ["M1"]}}
+    results = plan({"M1": LECTURE_AND_TUTORIAL}, users, shared={"M1": [["A", "B", "C"]]})
+    shown = {u: (l["attending"], l["sharedWith"], l["skippedBy"]) for u in users for l in [lecture(results[u], "M1")]}
+    assert shown == {"A": (False, ["B", "C"], []), "B": (True, ["C"], ["A"]), "C": (True, ["B"], ["A"])}
+    # All three still share the tutorial, and nobody is reported as apart
+    assert len({tuple(t for t in going(r, "M1") if t[0] == "Tutorial") for r in results.values()}) == 1
+    assert all(r["notes"] == [] for r in results.values())
+
+
+def test_a_skipped_lecture_is_the_one_friends_go_to(plan):
+    users = {"A": {"modules": ["M1"], "skip_lectures": ["M1"]}, "B": {"modules": ["M1"], "earliest_start": 900}}
+    results = plan({"M1": MORNING_OR_EVENING}, users, shared={"M1": [["A", "B"]]})
+    assert lecture(results["A"], "M1")["classNo"] == lecture(results["B"], "M1")["classNo"] == "2"
+    # Alone, it is the one that suits the user best
+    alone = {"modules": ["M1"], "skip_lectures": ["M1"], "strict_limits": False, "earliest_start": 900}
+    assert lecture(plan({"M1": MORNING_OR_EVENING}, {"A": alone})["A"], "M1")["classNo"] == "2"
+
+
+def test_a_module_that_does_not_fit_shows_no_skipped_lecture(plan):
+    user = {"modules": ["M1"], "skip_lectures": ["M1"], "days_without_class": [2, 4]}
+    result = plan({"M1": LECTURE_AND_TUTORIAL}, {"A": user})["A"]
+    assert classes(result, "M1") == []
+    assert "no Tutorial class fits" in result["notes"][0]
+
+
 def wishes(*modules, **limits):
     return {"modules": list(modules), "strict_limits": False, **limits}
 

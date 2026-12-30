@@ -107,7 +107,9 @@ class NusmodsModule(BaseModel):
 
 
 class PlannedLesson(Lesson):
+    attending: bool = True                   # False for a lecture that this user skips
     sharedWith: list[str] = []               # friends who attend this same class
+    skippedBy: list[str] = []                # friends who have this same class but skip it
 
 
 class ModuleTimetable(BaseModel):
@@ -220,16 +222,21 @@ async def plan(request: TimetableRequest, count: int) -> list[list[UserTimetable
 
     # Planning can take seconds for big groups, so run it in a thread to keep the server responsive
     plans = await asyncio.to_thread(find_plans)
-    return [
-        [describe_timetable(user, split_by_user(picks, configs), planner, titles, raw_lessons, request.semester)
-         for user in configs]
-        for picks in plans
-    ]
+    replies = []
+    for picks in plans:
+        timetables = split_by_user(picks, configs)
+        skipped = planner.skipped_lectures(timetables)
+        replies.append([
+            describe_timetable(user, timetables, skipped, planner, titles, raw_lessons, request.semester)
+            for user in configs
+        ])
+    return replies
 
 
 def describe_timetable(
     user: str,
     timetables: dict[str, Timetable],
+    skipped: dict[str, Timetable],
     planner: Planner,
     titles: dict[str, str],
     raw_lessons: dict[str, list[dict]],
@@ -240,13 +247,16 @@ def describe_timetable(
     modules = []
     for module in planner.configs[user].all_modules():
         lessons = []
-        for lesson_type, option in timetables[user].get(module, {}).items():
-            classmates = [
-                friend for friend in planner.configs
-                if friend != user and lesson_type in timetables[friend].get(module, {})
-                and timetables[friend][module][lesson_type].class_no == option.class_no
-            ]
-            lessons += [PlannedLesson(**session, sharedWith=classmates) for session in option.sessions]
+        for source in (timetables, skipped):
+            for lesson_type, option in source[user].get(module, {}).items():
+                going, not_going = (
+                    [f for f in planner.configs if f != user and plan[f].get(module, {}).get(lesson_type) is option]
+                    for plan in (timetables, skipped)
+                )
+                lessons += [
+                    PlannedLesson(**session, attending=source is timetables, sharedWith=going, skippedBy=not_going)
+                    for session in option.sessions
+                ]
         apart = planner.friends_apart(user, module, timetables) if lessons else []
         if apart:
             notes.append(f"{module}: could not share every class with {', '.join(apart)}.")
@@ -254,7 +264,7 @@ def describe_timetable(
         modules.append(ModuleTimetable(
             moduleCode=module, title=titles[module], lessons=lessons, sharedConflict=bool(apart) if lessons else None,
         ))
-    chosen = {m.moduleCode: [lesson.model_dump(exclude={"sharedWith"}) for lesson in m.lessons] for m in modules}
+    chosen = {m.moduleCode: [lesson.model_dump(include=set(Lesson.model_fields)) for lesson in m.lessons] for m in modules}
     return UserTimetable(
         username=user, timetable=modules, nusmods_link=nusmods_link(chosen, raw_lessons, semester), notes=notes,
     )

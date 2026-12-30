@@ -7,10 +7,11 @@ import App from './App'
 const MODULES = [
   { moduleCode: 'CS2100', title: 'Computer Organisation', semesters: [1, 2] },
   { moduleCode: 'CS2030S', title: 'Programming Methodology II', semesters: [2] },
+  { moduleCode: 'CP3200', title: 'Internship', semesters: [3, 4] },
 ]
 
 const lesson = (classNo: string, day: string, sharedWith: string[]) => ({
-  classNo, day, sharedWith, startTime: '1000', endTime: '1200', weeks: [1, 2, 3], lessonType: 'Lecture', venue: 'LT19',
+  classNo, day, sharedWith, attending: true, skippedBy: [] as string[], startTime: '1000', endTime: '1200', weeks: [1, 2, 3], lessonType: 'Lecture', venue: 'LT19',
 })
 const user = (username: string, lessons: object[], notes: string[] = []) => ({
   username, notes, nusmods_link: `https://nusmods.com/${username}`,
@@ -22,7 +23,7 @@ const PLANS = [
 ]
 
 const NO_LIMITS = {
-  set_lunch: false, lunch_hours: 1, days_without_class: [], earliest_start: null, latest_end: null, strict_limits: false,
+  skip_lectures: [], set_lunch: false, lunch_hours: 1, days_without_class: [], earliest_start: null, latest_end: null, strict_limits: false,
 }
 
 const planner = vi.fn()
@@ -82,6 +83,40 @@ test('compares options and shows one friend at a time', async () => {
   expect(screen.getByRole('link', { name: 'Open in NUSMods' })).toHaveAttribute('href', 'https://nusmods.com/Friend 2')
 })
 
+test('lectures can be skipped for one module', async () => {
+  render(<App />)
+  await addModule('Friend 1', 'CS2100')
+  const lectures = () => friendCard('Friend 1').getByRole('switch', { name: 'Friend 1 goes to CS2100 lectures' })
+  expect(lectures()).toBeChecked()
+  await userEvent.click(lectures())
+  expect(lectures()).not.toBeChecked()
+  await userEvent.click(screen.getByRole('button', { name: 'Find timetables' }))
+  expect(JSON.parse(planner.mock.calls[0][1].body)['Friend 1'].skip_lectures).toEqual(['CS2100'])
+  // Removing the module forgets the choice
+  await userEvent.click(friendCard('Friend 1').getByRole('button', { name: 'Remove CS2100 for Friend 1' }))
+  await addModule('Friend 1', 'CS2100')
+  expect(lectures()).toBeChecked()
+})
+
+test('a skipped lecture stays in the timetable, marked as not going', async () => {
+  planner.mockResolvedValue(new Response(JSON.stringify([[
+    user('Friend 1', [{ ...lesson('1', 'Monday', ['Friend 2']), attending: false }]),
+    user('Friend 2', [{ ...lesson('1', 'Monday', []), skippedBy: ['Friend 1'] }]),
+  ]])))
+  render(<App />)
+  await addModule('Friend 1', 'CS2100')
+  await userEvent.click(screen.getByRole('button', { name: 'Find timetables' }))
+  const block = async () => within(await screen.findByRole('region', { name: 'Weekly timetable' })).getByRole('listitem')
+  // One block for both, which says who goes
+  expect(await block()).toHaveTextContent(/Friend 2\s*Not going: Friend 1/)
+  await userEvent.click(screen.getByRole('radio', { name: 'Friend 1' }))
+  expect(within(await block()).getByText('Not going')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^Option 1/ })).toHaveTextContent('No classes')
+  await userEvent.click(screen.getByRole('radio', { name: 'Friend 2' }))
+  expect(within(await block()).queryByText('Not going')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^Option 1/ })).toHaveTextContent('1 day')
+})
+
 test('a module that friends turn off is not shared', async () => {
   render(<App />)
   await addModule('Friend 1', 'CS2100')
@@ -98,6 +133,32 @@ test('only finds modules of the chosen semester', async () => {
   expect(await screen.findByText('No match in semester 1')).toBeVisible()
   await userEvent.click(screen.getByRole('radio', { name: 'Sem 2' }))
   expect(screen.getByRole('button', { name: /^CS2030S/ })).toBeVisible()
+})
+
+test('says when a module is in the other semester and switches to it', async () => {
+  render(<App />)
+  await userEvent.click(friendCard('Friend 1').getByRole('button', { name: 'Add' }))
+  const search = screen.getByLabelText('Search modules')
+  await userEvent.type(search, 'cs2030s')
+  expect(await screen.findByText('In semester 2: CS2030S')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Switch to Sem 2' }))
+  expect(screen.getByRole('radio', { name: 'Sem 2' })).toBeChecked()
+  expect(search).toHaveFocus()
+  await userEvent.keyboard('{Enter}')
+  expect(friendCard('Friend 1').getByRole('button', { name: 'Remove CS2030S for Friend 1' })).toBeVisible()
+})
+
+test('says when a module is only in special term, or nowhere', async () => {
+  render(<App />)
+  await userEvent.click(friendCard('Friend 1').getByRole('button', { name: 'Add' }))
+  const search = screen.getByLabelText('Search modules')
+  await userEvent.type(search, 'cp3200')
+  expect(await screen.findByText('Only in special term, which is not covered here: CP3200')).toBeVisible()
+  await userEvent.clear(search)
+  await userEvent.type(search, 'zz9999')
+  expect(screen.getByText('No match in semester 1')).toBeVisible()
+  expect(screen.queryByText(/special term|In semester/)).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Switch to Sem/ })).not.toBeInTheDocument()
 })
 
 test('shows why planning failed and says when results are outdated', async () => {
@@ -178,6 +239,7 @@ test('keeps what was entered after a refresh', async () => {
   const page = render(<App />)
   await userEvent.click(screen.getByRole('radio', { name: 'Sem 2' }))
   await addModule('Friend 1', 'CS2100')
+  await userEvent.click(friendCard('Friend 1').getByRole('switch', { name: 'Friend 1 goes to CS2100 lectures' }))
   await addModule('Friend 2', 'CS2100')
   await userEvent.click(screen.getByRole('button', { name: 'CS2100 Friend 1, Friend 2' }))
   const card = friendCard('Friend 1')
@@ -198,7 +260,7 @@ test('keeps what was entered after a refresh', async () => {
     semester: 2,
     users: ['Ann', 'Friend 2', 'Friend 3'],
     Ann: {
-      modules: ['CS2100'], set_lunch: true, lunch_hours: 2,
+      skip_lectures: ['CS2100'], modules: ['CS2100'], set_lunch: true, lunch_hours: 2,
       days_without_class: [5], earliest_start: 840, latest_end: 1080, strict_limits: true,
     },
     'Friend 2': { ...NO_LIMITS, modules: ['CS2100'] },

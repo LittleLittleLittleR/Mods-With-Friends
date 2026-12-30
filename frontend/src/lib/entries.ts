@@ -20,7 +20,7 @@ export interface Entries {
 }
 
 export const newFriend = (id: number): Friend => ({
-  id, name: `Friend ${id}`, modules: [],
+  id, name: `Friend ${id}`, modules: [], skipLectures: [],
   setLunch: false, lunchHours: 1,
   daysOff: [], earliestStart: null, latestEnd: null, strict: false,
 })
@@ -75,14 +75,16 @@ function readEntries(saved: unknown): Entries {
 }
 
 function readFriend(saved: Record<string, unknown>, index: number): Friend {
-  const { id, name, modules, setLunch, lunchHours, daysOff, strict } = saved
+  const { id, name, skipLectures, setLunch, lunchHours, daysOff, strict } = saved
+  const modules = readList(saved.modules, isModuleCode).slice(0, MAX_MODULES)
   const earliestStart = START_HOURS.find((hour) => hour === saved.earliestStart) ?? null
   const latestEnd = END_HOURS.find((hour) => hour === saved.latestEnd) ?? null
   const possible = earliestStart === null || latestEnd === null || earliestStart < latestEnd
   return {
     id: Number.isSafeInteger(id) && Number(id) > 0 ? Number(id) : index + 1,
     name: typeof name === 'string' ? name.slice(0, MAX_NAME_LENGTH) : `Friend ${index + 1}`,
-    modules: readList(modules, isModuleCode).slice(0, MAX_MODULES),
+    modules,
+    skipLectures: readList(skipLectures, isModuleCode).filter((code) => modules.includes(code)),
     setLunch: setLunch === true,
     lunchHours: lunchHours === 2 ? 2 : 1,
     daysOff: readList(daysOff, isDay).sort(),

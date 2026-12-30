@@ -12,8 +12,12 @@ export interface Lesson {
   day: string
   lessonType: string
   venue: string
+  /** False for a lecture that this friend skips */
+  attending: boolean
   /** Friends who attend this same class */
   sharedWith: string[]
+  /** Friends who have this same class but skip it */
+  skippedBy: string[]
 }
 
 export interface UserTimetable {
@@ -31,6 +35,8 @@ export interface Friend {
   id: number
   name: string
   modules: string[]
+  /** The modules whose lectures they do not go to */
+  skipLectures: string[]
   setLunch: boolean
   lunchHours: number
   /** Days without classes, where Monday is 1 and Sunday is 7 */
@@ -56,7 +62,7 @@ export function buildRequest(semester: number, friends: Friend[], together: stri
   return {
     ...Object.fromEntries(
       friends.map((f) => [f.name.trim(), {
-        modules: f.modules, set_lunch: f.setLunch, lunch_hours: f.lunchHours,
+        modules: f.modules, skip_lectures: f.skipLectures, set_lunch: f.setLunch, lunch_hours: f.lunchHours,
         days_without_class: f.daysOff, strict_limits: f.strict,
         earliest_start: toMinutes(f.earliestStart), latest_end: toMinutes(f.latestEnd),
       }]),

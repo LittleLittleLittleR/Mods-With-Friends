@@ -8,7 +8,7 @@ const plan = (...times: [string, string, string][]): Plan => [{
   timetable: [{
     moduleCode: 'CS2100', title: '',
     lessons: times.map(([day, startTime, endTime], i) => ({
-      classNo: String(i), day, startTime, endTime, weeks: [1], lessonType: 'Lab', venue: '', sharedWith: [],
+      classNo: String(i), day, startTime, endTime, weeks: [1], lessonType: 'Lab', venue: '', attending: true, sharedWith: [], skippedBy: [],
     })),
   }],
 }]

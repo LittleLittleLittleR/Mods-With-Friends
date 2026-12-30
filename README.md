@@ -4,6 +4,8 @@ Plans NUS timetables so that friends can attend classes together.
 
 Each friend can choose class days and hours. By default these are preferences: the planner follows them when that costs no module and no class with friends, and says why when it cannot. Set to "Must", they are always kept, even if a module is left out.
 
+Each module has a "Lectures" switch. Turn it off to skip that module's lectures, for example to watch the recordings. Skipped lectures stay in the timetable, marked "Not going", but they never limit the plan or count as a day with classes. Each lecture also shows which friends go and which do not.
+
 ## Backend
 
 ```
