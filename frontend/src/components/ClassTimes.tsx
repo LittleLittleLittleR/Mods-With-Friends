@@ -1,10 +1,8 @@
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import type { Friend } from '@/lib/api'
+import { END_HOURS, START_HOURS } from '@/lib/entries'
 import { DAYS, formatHour } from '@/lib/timetable'
 import { cn } from '@/lib/utils'
-
-const START_HOURS = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
-const END_HOURS = [12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
 
 interface Props {
   friend: Friend
