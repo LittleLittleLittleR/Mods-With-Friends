@@ -10,6 +10,10 @@ export interface Block extends Lesson {
   moduleCode: string
   /** Everyone who attends, in the order of the friend cards */
   who: string[]
+  /** Those who have this lecture but skip it, in the same order */
+  absent: string[]
+  /** Whether the friend whose timetable this is attends, or anyone when it is everyone's */
+  going: boolean
   dayIndex: number
   /** Hours from midnight, for example 9.5 for 9:30 */
   start: number
@@ -32,12 +36,14 @@ export function getBlocks(plan: Plan, viewer: string | null): Block[] {
     if (viewer !== null && user.username !== viewer) continue
     for (const { moduleCode, lessons } of user.timetable) {
       for (const lesson of lessons) {
-        const { classNo, lessonType, day, startTime, endTime, venue, weeks, sharedWith } = lesson
+        const { classNo, lessonType, day, startTime, endTime, venue, weeks, attending, sharedWith, skippedBy } = lesson
         const key = JSON.stringify([moduleCode, lessonType, classNo, day, startTime, endTime, venue, weeks])
         blocks.set(key, {
           ...lesson,
           moduleCode,
-          who: everyone.filter((name) => name === user.username || sharedWith.includes(name)),
+          who: everyone.filter((name) => sharedWith.includes(name) || (attending && name === user.username)),
+          absent: everyone.filter((name) => skippedBy.includes(name) || (!attending && name === user.username)),
+          going: viewer === null ? attending || sharedWith.length > 0 : attending,
           dayIndex: DAYS.indexOf(day),
           start: toHours(startTime),
           end: toHours(endTime),
@@ -70,11 +76,12 @@ function placeSideBySide(blocks: Block[]): Block[] {
 
 const average = (numbers: number[]) => numbers.reduce((sum, n) => sum + n, 0) / numbers.length
 
-/** An average week for one friend, or per person when `viewer` is null. Null when there are no classes. */
+/** An average week for one friend, or per person when `viewer` is null, without skipped lectures. Null when there are no classes. */
 export function getStats(blocks: Block[], viewer: string | null) {
   /** Start and end of each day that a person has classes */
   const days = new Map<string, { person: string; start: number; end: number }>()
-  for (const { who, dayIndex, start, end } of blocks) {
+  for (const { who, going, dayIndex, start, end } of blocks) {
+    if (!going) continue
     for (const person of viewer === null ? who : [viewer]) {
       const key = `${dayIndex} ${person}`
       const day = days.get(key) ?? { person, start, end }

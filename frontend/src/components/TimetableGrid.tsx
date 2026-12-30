@@ -12,7 +12,7 @@ interface Props {
   initials: Map<string, string>
 }
 
-/** The weekly timetable. Filled blocks are classes with friends, dashed ones are attended alone. */
+/** The weekly timetable. Filled blocks are classes with friends, dashed ones are attended alone, faint ones are skipped. */
 export function TimetableGrid({ blocks, range, colors, initials }: Props) {
   const days = DAYS.slice(0, range.days)
   const hours = Array.from({ length: range.to - range.from }, (_, i) => range.from + i)
@@ -45,18 +45,20 @@ export function TimetableGrid({ blocks, range, colors, initials }: Props) {
 }
 
 function GridBlock({ block, range, colors, initials }: Omit<Props, 'blocks'> & { block: Block }) {
-  const shared = block.who.length > 1
+  const { going } = block
+  const shared = going && block.who.length > 1
   const hours = block.end - block.start
   const lesson = `${block.lessonType} ${block.classNo}`
   const time = `${formatHour(block.start)} to ${formatHour(block.end)}`
   const weeks = Array.isArray(block.weeks) ? `weeks ${block.weeks.join(', ')}` : ''
-  const details = [`${block.moduleCode} ${lesson}`, `${block.day} ${time}`, block.venue, weeks, block.who.join(', ')]
+  const details = [`${block.moduleCode} ${lesson}`, `${block.day} ${time}`, block.venue, weeks, block.who.join(', '), block.absent.length > 0 && `Not going: ${block.absent.join(', ')}`]
     .filter(Boolean).join('\n')
   // Side by side, the badges can take a line of their own, which leaves no room for the venue in a short class
   const showVenue = hours >= (block.columns > 1 ? 1.5 : 1)
-  const badges = block.who.length > MAX_BADGES
-    ? [...block.who.slice(0, MAX_BADGES - 1).map((name) => initials.get(name)), `+${block.who.length - MAX_BADGES + 1}`]
-    : block.who.map((name) => initials.get(name))
+  const people = [...block.who.map((name) => ({ name, goes: true })), ...block.absent.map((name) => ({ name, goes: false }))]
+  const badges = people.slice(0, people.length > MAX_BADGES ? MAX_BADGES - 1 : MAX_BADGES)
+    .map(({ name, goes }) => ({ text: initials.get(name), goes }))
+  if (people.length > MAX_BADGES) badges.push({ text: `+${people.length - badges.length}`, goes: true })
 
   return (
     <li style={getPosition(block, range)} className="absolute px-0.5 py-px">
@@ -66,6 +68,7 @@ function GridBlock({ block, range, colors, initials }: Omit<Props, 'blocks'> & {
         className={cn(
           'h-full overflow-hidden rounded-lg border border-module-mid px-1.5 py-1 text-xs leading-tight',
           shared ? 'border-l-4 bg-module-soft' : 'border-dashed bg-card',
+          !going && 'opacity-60',
         )}
       >
         <span className="sr-only">{details}</span>
@@ -73,15 +76,21 @@ function GridBlock({ block, range, colors, initials }: Omit<Props, 'blocks'> & {
           <div className="flex flex-wrap items-start justify-between gap-x-1">
             <strong className="text-[13px] text-module-ink">{block.moduleCode}</strong>
             <span className="flex gap-0.5">
-              {badges.map((badge) => (
-                <span key={badge} className="grid h-4.5 min-w-4.5 place-items-center rounded-full bg-module-ink px-0.5 text-[11px] font-bold text-card">
-                  {badge}
+              {badges.map(({ text, goes }) => (
+                <span
+                  key={text}
+                  className={cn(
+                    'grid h-4.5 min-w-4.5 place-items-center rounded-full px-0.5 text-[11px] font-bold',
+                    goes ? 'bg-module-ink text-card' : 'border border-dashed border-module-mid text-module-ink line-through',
+                  )}
+                >
+                  {text}
                 </span>
               ))}
             </span>
           </div>
-          {hours >= 0.75 && <div className="truncate">{lesson}</div>}
-          {showVenue && <div className="truncate">{block.venue}</div>}
+          {hours >= 0.75 && <div className="truncate">{going || showVenue ? lesson : 'Not going'}</div>}
+          {showVenue && <div className="truncate">{going ? block.venue : 'Not going'}</div>}
         </div>
       </div>
     </li>

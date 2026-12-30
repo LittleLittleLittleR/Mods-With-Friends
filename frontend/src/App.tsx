@@ -118,6 +118,7 @@ function Planner({ start, onClear }: { start: Entries; onClear: () => void }) {
               semester={semester}
               colors={colors}
               onChange={(changes) => changeFriend(friend.id, changes)}
+              onSemesterChange={setSemester}
               onRemove={friends.length > 1 ? () => setFriends(friends.filter((f) => f !== friend)) : undefined}
             />
           ))}
@@ -202,6 +203,11 @@ function Planner({ start, onClear }: { start: Entries; onClear: () => void }) {
                   <span className="flex items-center gap-1.5">
                     <span className="h-3.5 w-4.5 rounded-sm border border-dashed border-primary" /> Alone
                   </span>
+                  {options[selected].some((block) => block.absent.length > 0) && (
+                    <span className="flex items-center gap-1.5">
+                      <span className="grid size-4.5 place-items-center rounded-full border border-dashed border-primary text-[11px] font-bold line-through">A</span> Not going
+                    </span>
+                  )}
                   {person?.nusmods_link && (
                     <Button asChild variant="link" className="px-0">
                       <a href={person.nusmods_link} target="_blank" rel="noreferrer">Open in NUSMods <ExternalLink /></a>

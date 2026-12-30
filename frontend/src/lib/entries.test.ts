@@ -20,14 +20,14 @@ test('starts afresh when nothing usable is saved', () => {
 
 test('keeps the good values and replaces only the broken ones', () => {
   const broken = {
-    id: 'x', name: 5, modules: ['CS2100', 7, null, 'CS2100', 'not a code'], setLunch: 'yes', lunchHours: 9,
+    id: 'x', name: 5, modules: ['CS2100', 7, null, 'CS2100', 'not a code'], skipLectures: ['CS2100', 'MA1521', 4], setLunch: 'yes', lunchHours: 9,
     daysOff: [6, 0, 5, 8, '1'], earliestStart: 18, latestEnd: 12, strict: 1,
   }
   const old = { id: 7, name: 'Ann', modules: ['MA1521'] } // from before a setting was added
   expect(load({ semester: 9, friends: [broken, old], apart: ['CS2100', {}] })).toEqual({
     semester: 1,
     friends: [
-      { ...newFriend(1), modules: ['CS2100'], daysOff: [5, 6] },
+      { ...newFriend(1), modules: ['CS2100'], skipLectures: ['CS2100'], daysOff: [5, 6] },
       { ...newFriend(7), name: 'Ann', modules: ['MA1521'] },
     ],
     apart: ['CS2100'],

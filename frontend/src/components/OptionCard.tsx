@@ -36,7 +36,8 @@ export function OptionCard({ name, blocks, stats, reason, range, colors, selecte
             style={{ ...getPosition(block, range), ...moduleColor(colors.get(block.moduleCode)) }}
             className={cn(
               'absolute rounded-[3px] border border-module-mid',
-              block.who.length > 1 ? 'bg-module-mid' : 'border-dashed bg-card',
+              block.going && block.who.length > 1 ? 'bg-module-mid' : 'border-dashed bg-card',
+              !block.going && 'opacity-40',
             )}
           />
         ))}

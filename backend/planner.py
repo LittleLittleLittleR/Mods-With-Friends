@@ -6,6 +6,7 @@ How it works:
    that cannot fit with that user's earlier ones is left out, and a note says why.
 2. Bring friends together: merge their choices of class wherever everyone still fits.
 3. Do both steps again for optional classes, which must not disturb the rest.
+   Lectures that a user skips take no part in this, so they never limit a plan.
 4. Move to classes on the days and at the hours that users prefer, wherever that costs
    nobody a module or a friend.
 Every step uses the same backtracking search, which never allows a clash.
@@ -23,6 +24,9 @@ DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sun
 DAY_MAP = {day: number for number, day in enumerate(DAYS, start=1)}
 
 MAX_WEEKS = 54
+
+# The lesson types that a student can skip and watch as recordings
+LECTURE_TYPES = {"Lecture", "Packaged Lecture", "Design Lecture"}
 
 # Limits on search steps, so that impossible requests still return quickly
 MAX_SEARCH_STEPS = 3000         # for one search
@@ -46,6 +50,7 @@ class UserConfig(BaseModel):
     days_without_lunch: list[int] = []       # weekday numbers (1=Mon … 5=Fri)
     days_without_class: list[int] = []       # weekday numbers with no classes allowed
     optional_classes: dict[ModuleCode, list[str]] = {} # module -> [lessonTypes]
+    skip_lectures: list[ModuleCode] = []     # modules whose lectures the user does not attend
     compulsory_classes: dict[ModuleCode, dict[str, str]] = {} # module -> {lessonType -> classNo}
 
     @model_validator(mode="after")
@@ -290,18 +295,23 @@ class Planner:
         optional_types = self.configs[user].optional_classes.get(module, [])
         choices = [
             self.make_choice(module, lesson_type, [user])
-            for lesson_type in self.classes[module] if (lesson_type in optional_types) == optional
+            for lesson_type in self.attended_types(user, module) if (lesson_type in optional_types) == optional
         ]
         if not optional:
             self.check_settings(user, module)
             if choices and not self.change(choices):
                 self.notes[user].append(f"{module} left out: {self.explain_failure(user, choices)}")
             return
-        was_left_out = not set(self.classes[module]) <= set(optional_types) and not self.has_module(user, module)
+        was_left_out = not set(self.attended_types(user, module)) <= set(optional_types) and not self.has_module(user, module)
         for choice in choices if not was_left_out else []:
             if not self.change([choice]):
                 reason = self.explain_failure(user, [choice])
                 self.notes[user].append(f"{module} {choice.lesson_type} (optional) left out: {reason}")
+
+    def attended_types(self, user: str, module: str) -> list[str]:
+        """The module's lesson types, without lectures if the user skips them."""
+        skips = module in self.configs[user].skip_lectures
+        return [t for t in self.classes[module] if not (skips and t in LECTURE_TYPES)]
 
     def has_module(self, user: str, module: str) -> bool:
         return any(c.module == module and user in c.users for c in self.picks)
@@ -444,15 +454,49 @@ class Planner:
                 plans.append(other)
         return plans[:count]
 
+    def sharing_with(self, user: str, module: str) -> set[str]:
+        """Friends who asked to share this module with the user."""
+        return {f for group in self.shared.get(module, []) if user in group for f in group} - {user}
+
+    def skipped_lectures(self, timetables: dict[str, Timetable]) -> dict[str, Timetable]:
+        """
+        The lectures that users do not go to, only for showing in their timetables. Where there are several
+        classes, take the one friends are in, then the one that fits the user best.
+        """
+        skipped: dict[str, Timetable] = {u: {} for u in self.configs}
+        for user, config in self.configs.items():
+            busy = 0
+            for option in (o for kinds in timetables[user].values() for o in kinds.values()):
+                busy |= option.busy
+            for module in config.all_modules():
+                attended = self.attended_types(user, module)
+                if attended and module not in timetables[user]:
+                    continue  # the module was left out
+                pinned = config.compulsory_classes.get(module, {})
+                for lesson_type in [t for t in self.classes[module] if t not in attended]:
+                    friends = [
+                        o.class_no for f in self.sharing_with(user, module)
+                        for o in (timetables[f].get(module, {}).get(lesson_type), skipped[f].get(module, {}).get(lesson_type))
+                        if o is not None
+                    ]
+                    best = min(self.classes[module][lesson_type], key=lambda o: (
+                        o.class_no != pinned.get(lesson_type, o.class_no),
+                        -friends.count(o.class_no), bool(o.busy & busy), len(outside_limits(o, config)),
+                    ))
+                    skipped[user].setdefault(module, {})[lesson_type] = best
+                    busy |= best.busy
+        return skipped
+
     def friends_apart(self, user: str, module: str, timetables: dict[str, Timetable]) -> list[str]:
         """Friends who asked to share this module with the user but are not in all the same classes."""
         mine = timetables[user].get(module, {})
-        friends = {f for group in self.shared.get(module, []) if user in group for f in group} - {user}
+        friends = self.sharing_with(user, module)
         return [
             f for f, config in self.configs.items()
             if f in friends and module in config.all_modules() and (
-                module not in timetables[f]
-                or any(o.class_no != mine[t].class_no for t, o in timetables[f][module].items() if t in mine)
+                # Someone who skips lectures may have nothing to attend, which does not count as being apart
+                (module not in timetables[f] and self.attended_types(f, module))
+                or any(o.class_no != mine[t].class_no for t, o in timetables[f].get(module, {}).items() if t in mine)
             )
         ]
 
